@@ -1589,6 +1589,7 @@ async function loadHistory() {
     data.forEach(c => {
       const safeName = (c.cliente_nombre || 'SinNombre').replace(/\s+/g, '_');
       const safeNum = (c.num_contrato || '').replace(' ', '');
+      const estado = (c.estado_pago || 'pendiente').toLowerCase();
       
       const row = document.createElement('tr');
       row.style.borderBottom = '1px solid var(--c-border)';
@@ -1603,11 +1604,11 @@ async function loadHistory() {
         <td style="padding:12px 10px; vertical-align:middle; line-height:1.4;">${c.cliente_nombre || ''}<br><small style="color:var(--c-muted)">DNI: ${c.cliente_dni || ''}</small></td>
         <td style="padding:12px 10px; vertical-align:middle;"><b>${formatCurrency(c.monto_precio || 0)}</b></td>
         <td style="padding:12px 10px; vertical-align:middle; text-align:center;">
-          <select onchange="updateContractState(${c.id}, this)" style="padding:6px; font-size:12px; border-radius:12px; font-weight:600; border:none; background:${getStateColor(c.estado_pago)}; color:#fff; cursor:pointer; outline:none; text-align:center; appearance:none; -webkit-appearance:none;">
-            <option value="pendiente" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${c.estado_pago === 'pendiente' ? 'selected' : ''}>Pendiente</option>
-            <option value="pagado" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${c.estado_pago === 'pagado' ? 'selected' : ''}>Pagado</option>
-            <option value="vencido" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${c.estado_pago === 'vencido' ? 'selected' : ''}>Vencido</option>
-            <option value="cancelado" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${c.estado_pago === 'cancelado' ? 'selected' : ''}>Cancelado</option>
+          <select onchange="updateContractState('${c.id}', this)" style="padding:6px 10px; font-size:12px; border-radius:12px; font-weight:600; border:none; background:${getStateColor(estado)}; color:#fff; cursor:pointer; outline:none; text-align:center; appearance:none; -webkit-appearance:none; width:auto;">
+            <option value="pendiente" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${estado === 'pendiente' ? 'selected' : ''}>Pendiente</option>
+            <option value="pagado" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${estado === 'pagado' ? 'selected' : ''}>Pagado</option>
+            <option value="vencido" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${estado === 'vencido' ? 'selected' : ''}>Vencido</option>
+            <option value="cancelado" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${estado === 'cancelado' ? 'selected' : ''}>Cancelado</option>
           </select>
         </td>
         <td style="padding:12px 10px; vertical-align:middle; text-align:center;">
@@ -1649,14 +1650,23 @@ function filterHistory() {
 async function updateContractState(id, selectEl) {
   if (!supabaseClient) return;
   const nuevoEstado = selectEl.value;
+  selectEl.style.background = getStateColor(nuevoEstado);
+  selectEl.blur();
   try {
-    const { error } = await supabaseClient.from('contratos').update({ estado_pago: nuevoEstado }).eq('id', id);
+    const { data, error } = await supabaseClient
+      .from('contratos')
+      .update({ estado_pago: nuevoEstado })
+      .eq('id', id)
+      .select('id');
     if (error) throw error;
+    if (!data || data.length === 0) {
+      throw new Error('No se actualizó el registro en Supabase (verificar permisos RLS de UPDATE)');
+    }
     showToast('Estado actualizado', 'success');
-    selectEl.style.background = getStateColor(nuevoEstado);
   } catch(e) {
     console.error('Error al actualizar estado:', e);
     showToast('Error al actualizar', 'error');
+    loadHistory();
   }
 }
 
