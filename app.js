@@ -230,26 +230,25 @@ async function navigate(view) {
   }
 
   if (view === 'empeño') {
-    // Assign contract number for this session
-    App.empeño.contractNum = await getNextNum('empeño');
     App.empeño.numSaved = false;
+    App.empeño.savingPromise = null;
     App.empeño.step = 1;
-    // Reset form steps
+    // Reset form steps immediately before async call
     showStep('empeño', 1);
     updateProgress('empeño', 1);
-    document.getElementById('empeño-num-tag').textContent = '#' + padNum(App.empeño.contractNum, 3);
     document.getElementById('empeño-success').style.display = 'none';
-    // Reset form
     resetForm('empeño');
+    // Assign contract number for this session
+    App.empeño.contractNum = await getNextNum('empeño');
+    document.getElementById('empeño-num-tag').textContent = '#' + padNum(App.empeño.contractNum, 3);
   }
 
   if (view === 'servicios') {
-    App.servicios.contractNum = await getNextNum('servicios');
     App.servicios.numSaved = false;
+    App.servicios.savingPromise = null;
     App.servicios.step = 1;
     showStep('servicios', 1);
     updateProgress('servicios', 1);
-    document.getElementById('servicios-num-tag').textContent = '#' + padNum(App.servicios.contractNum, 3);
     document.getElementById('servicios-success').style.display = 'none';
     // Reset tipo
     App.servicios.tipo = '';
@@ -258,6 +257,8 @@ async function navigate(view) {
     document.getElementById('s-tipo').value = '';
     document.getElementById('s-tipo-label').value = '';
     resetForm('servicios');
+    App.servicios.contractNum = await getNextNum('servicios');
+    document.getElementById('servicios-num-tag').textContent = '#' + padNum(App.servicios.contractNum, 3);
   }
 
   if (view === 'historial') {
@@ -266,6 +267,11 @@ async function navigate(view) {
 }
 
 function resetForm(type) {
+  const btn = document.querySelector(`button[onclick="confirmContract('${type}')"]`);
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = '💾 Guardar y Confirmar Contrato';
+  }
   if (type === 'empeño') {
     const ids = ['e-nombre','e-apellido','e-dni','e-teléfono','e-dirección',
                  'e-artículo','e-marca','e-modelo','e-color','e-valor',
@@ -459,7 +465,7 @@ function initSignaturePad(type) {
   const canvas = document.getElementById(canvasId);
   if (!canvas) return;
 
-  const ratio = Math.max(window.devicePixelRatio || 1, 1);
+  const ratio = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
   canvas.width  = canvas.offsetWidth  * ratio;
   canvas.height = canvas.offsetHeight * ratio;
   const ctx = canvas.getContext('2d');
@@ -954,7 +960,7 @@ function createEmpeñoDoc(isCliente) {
 
 
 
-function generateEmpeñoPDF(copyType) {
+async function generateEmpeñoPDF(copyType) {
   const isCliente = copyType === 'cliente';
   const doc = createEmpeñoDoc(isCliente);
   const num = padNum(App.empeño.contractNum, 4);
@@ -962,8 +968,9 @@ function generateEmpeñoPDF(copyType) {
   const label = isCliente ? 'CLIENTE' : 'NEGOCIO';
   
   savePDF(doc, `Empeño_${num}_${apellido}_${label}.pdf`);
-  showSuccess('empeño');
   showToast('¡PDF descargado!', 'success');
+  await confirmContract('empeño', false);
+  showSuccess('empeño');
 }
 
 
@@ -1260,9 +1267,9 @@ function savePDF(doc, filename) {
   document.body.appendChild(link);
   link.click();
   setTimeout(() => {
-    document.body.removeChild(link);
+    if (link.parentNode) document.body.removeChild(link);
     URL.revokeObjectURL(url);
-  }, 200);
+  }, 10000);
 }
 function showSuccess(type) {
   document.getElementById(`${type}-success`).style.display = 'flex';
@@ -1284,7 +1291,7 @@ function showToast(msg, type) {
 
 
 
-function generateServiciosPDF(copyType) {
+async function generateServiciosPDF(copyType) {
   const isCliente = copyType === 'cliente';
   const doc = createServiciosDoc(isCliente);
   const num = padNum(App.servicios.contractNum, 4);
@@ -1292,84 +1299,129 @@ function generateServiciosPDF(copyType) {
   const label = isCliente ? 'CLIENTE' : 'NEGOCIO';
   
   savePDF(doc, `Servicio_${num}_${apellido}_${label}.pdf`);
-  showSuccess('servicios');
   showToast('¡PDF descargado!', 'success');
+  await confirmContract('servicios', false);
+  showSuccess('servicios');
 }
 
-function confirmContract(type, showToasts = true) {
-  if (type === 'empeño') {
-    if (!App.empeño.numSaved) {
-      saveNum('empeño', App.empeño.contractNum);
-      const docC = createEmpeñoDoc(true);
-      const docN = createEmpeñoDoc(false);
-      const nombre = `${g('e-nombre')} ${g('e-apellido')}`;
-      const art = g('e-artículo');
-      const num = padNum(App.empeño.contractNum, 4);
-      saveContractToSupabase({
-        tipo: 'empeño',
-        num_contrato: `N° ${num}`,
-        cliente_nombre: nombre.trim(),
-        cliente_dni: g('e-dni'),
-        cliente_telefono: g('e-teléfono'),
-        descripcion: `${art} ${g('e-marca')} ${g('e-modelo')}`.trim(),
-        monto_precio: parseFloat(g('e-monto')) || 0,
-        pdf_base64: docC.output('datauristring'),
-        pdf_base64_copia: docN.output('datauristring')
-      });
-      App.empeño.numSaved = true;
-      if (showToasts) {
-        showSuccess('empeño');
-        showToast('¡Contrato guardado exitosamente!', 'success');
-      }
-    } else {
-      if (showToasts) {
-        showSuccess('empeño');
-        showToast('El contrato ya estaba guardado', 'success');
-      }
+async function confirmContract(type, showToasts = true) {
+  const state = App[type];
+  if (!state) return false;
+
+  const btn = document.querySelector(`button[onclick="confirmContract('${type}')"]`);
+
+  if (state.numSaved) {
+    if (showToasts) {
+      showSuccess(type);
+      showToast('El contrato ya estaba guardado', 'success');
     }
-  } else if (type === 'servicios') {
-    if (!App.servicios.numSaved) {
-      saveNum('servicios', App.servicios.contractNum);
-      const docC = createServiciosDoc(true);
-      const docN = createServiciosDoc(false);
-      const nombre = `${g('s-nombre')} ${g('s-apellido')}`;
-      const num = padNum(App.servicios.contractNum, 4);
-      saveContractToSupabase({
-        tipo: 'servicios',
-        num_contrato: `N° ${num}`,
-        cliente_nombre: nombre.trim(),
-        cliente_dni: g('s-dni'),
-        cliente_telefono: g('s-teléfono'),
-        descripcion: `${App.servicios.tipoLabel} - ${g('s-descripcion')}`.substring(0, 100).trim(),
-        monto_precio: parseFloat(g('s-precio')) || 0,
-        pdf_base64: docC.output('datauristring'),
-        pdf_base64_copia: docN.output('datauristring')
-      });
-      App.servicios.numSaved = true;
-      if (showToasts) {
-        showSuccess('servicios');
-        showToast('¡Contrato guardado exitosamente!', 'success');
-      }
-    } else {
-      if (showToasts) {
-        showSuccess('servicios');
-        showToast('El contrato ya estaba guardado', 'success');
-      }
-    }
+    return true;
   }
+
+  if (state.savingPromise) {
+    return await state.savingPromise;
+  }
+
+  state.savingPromise = (async () => {
+    try {
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Guardando en la nube...';
+      }
+      if (!state.contractNum) {
+        state.contractNum = await getNextNum(type);
+      }
+      if (showToasts) {
+        showToast('Guardando contrato en la nube...', '');
+      }
+
+      let contractData;
+      if (type === 'empeño') {
+        const docC = createEmpeñoDoc(true);
+        const docN = createEmpeñoDoc(false);
+        const nombre = `${g('e-nombre')} ${g('e-apellido')}`;
+        const art = g('e-artículo');
+        const num = padNum(state.contractNum, 4);
+        contractData = {
+          tipo: 'empeño',
+          num_contrato: `N° ${num}`,
+          cliente_nombre: nombre.trim(),
+          cliente_dni: g('e-dni'),
+          cliente_telefono: g('e-teléfono'),
+          descripcion: `${art} ${g('e-marca')} ${g('e-modelo')}`.trim(),
+          monto_precio: parseFloat(g('e-monto')) || 0,
+          pdf_base64: docC.output('datauristring'),
+          pdf_base64_copia: docN.output('datauristring')
+        };
+      } else if (type === 'servicios') {
+        const docC = createServiciosDoc(true);
+        const docN = createServiciosDoc(false);
+        const nombre = `${g('s-nombre')} ${g('s-apellido')}`;
+        const num = padNum(state.contractNum, 4);
+        contractData = {
+          tipo: 'servicios',
+          num_contrato: `N° ${num}`,
+          cliente_nombre: nombre.trim(),
+          cliente_dni: g('s-dni'),
+          cliente_telefono: g('s-teléfono'),
+          descripcion: `${App.servicios.tipoLabel} - ${g('s-descripcion')}`.substring(0, 100).trim(),
+          monto_precio: parseFloat(g('s-precio')) || 0,
+          pdf_base64: docC.output('datauristring'),
+          pdf_base64_copia: docN.output('datauristring')
+        };
+      }
+
+      const saved = await saveContractToSupabase(contractData);
+      if (saved) {
+        saveNum(type, state.contractNum);
+        state.numSaved = true;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '✅ Contrato Guardado';
+        }
+        showSuccess(type);
+        showToast('¡Contrato guardado exitosamente!', 'success');
+        return true;
+      } else {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '💾 Guardar y Confirmar Contrato';
+        }
+        showToast('Error al guardar el contrato en la nube', 'error');
+        return false;
+      }
+    } catch (err) {
+      console.error('Error confirmando contrato:', err);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '💾 Guardar y Confirmar Contrato';
+      }
+      showToast('Error al guardar el contrato', 'error');
+      return false;
+    } finally {
+      state.savingPromise = null;
+    }
+  })();
+
+  return await state.savingPromise;
 }
 
 
 // ─── SUPABASE & HISTORIAL ────────────────────────────────────
 
 async function saveContractToSupabase(contractData) {
-  if (!supabaseClient) return;
+  if (!supabaseClient) return false;
   contractData.estado_pago = 'pendiente';
   try {
-    const { error } = await supabaseClient.from('contratos').insert([contractData]);
-    if (error) console.error('Error guardando en Supabase:', error);
+    const { data, error } = await supabaseClient.from('contratos').insert([contractData]).select('id');
+    if (error || !data || data.length === 0) {
+      console.error('Error guardando en Supabase:', error);
+      return false;
+    }
+    return true;
   } catch (err) {
     console.error('Excepción guardando historial:', err);
+    return false;
   }
 }
 
@@ -1515,7 +1567,7 @@ function validateForm(type) {
 }
 
 // ─── WHATSAPP SHARING ────────────────────────────────────────
-function shareWhatsApp(type) {
+async function shareWhatsApp(type) {
   let tel = '', msg = '';
   
   if (type === 'empeño') {
@@ -1549,6 +1601,8 @@ function shareWhatsApp(type) {
     return;
   }
   
+  await confirmContract(type, false);
+
   // Clean phone number
   tel = tel.replace(/\D/g, '');
   if (!tel.startsWith('54')) {
