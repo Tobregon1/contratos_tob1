@@ -15,6 +15,14 @@ const supabaseClient = window.supabase ? window.supabase.createClient(SUPABASE_U
 // ──────────────────────────────────────────────
 const App = {
   logo: null,
+  cache: {
+    counts: { empeño: null, servicios: null },
+    nextNum: { empeño: null, servicios: null },
+    history: null,
+    pdfs: {},
+    clientsByDni: {},
+    statsLoadedAt: 0,
+  },
   empeño: {
     step: 1,
     pad: null,
@@ -35,7 +43,11 @@ const App = {
 // SESSION TIMEOUT
 // ──────────────────────────────────────────────
 let inactivityTimer;
-function resetInactivityTimer() {
+let lastActivityReset = 0;
+function resetInactivityTimer(force = false) {
+  const now = Date.now();
+  if (!force && now - lastActivityReset < 10000) return;
+  lastActivityReset = now;
   clearTimeout(inactivityTimer);
   if (sessionStorage.getItem('logged_in') === 'true') {
     inactivityTimer = setTimeout(() => {
@@ -46,7 +58,7 @@ function resetInactivityTimer() {
 }
 
 ['click', 'mousemove', 'keypress', 'scroll', 'touchstart'].forEach(evt => {
-  document.addEventListener(evt, resetInactivityTimer, { passive: true });
+  document.addEventListener(evt, () => resetInactivityTimer(false), { passive: true });
 });
 
 // ──────────────────────────────────────────────
@@ -54,9 +66,7 @@ function resetInactivityTimer() {
 // ──────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   setTodayDates();
-  loadLogo();
-  updateStats();
-  updateBadges();
+  updateUILogo();
 
   const eDni = document.getElementById('e-dni');
   if (eDni) eDni.addEventListener('blur', () => autocompleteClient('e-dni', 'e'));
@@ -66,8 +76,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (sessionStorage.getItem('logged_in') === 'true') {
     document.getElementById('app-header').style.display = 'block';
+    loadLogo();
     navigate('home');
-    resetInactivityTimer();
+    resetInactivityTimer(true);
   } else {
     document.getElementById('app-header').style.display = 'none';
     navigate('login');
@@ -77,28 +88,41 @@ document.addEventListener('DOMContentLoaded', () => {
 // ──────────────────────────────────────────────
 // CLIENT AUTOCOMPLETE
 // ──────────────────────────────────────────────
+function applyClientAutocomplete(client, formPrefix) {
+  if (client.cliente_nombre) {
+    const parts = client.cliente_nombre.split(' ');
+    document.getElementById(`${formPrefix}-nombre`).value = parts[0] || '';
+    document.getElementById(`${formPrefix}-apellido`).value = parts.slice(1).join(' ') || '';
+  }
+  if (client.cliente_telefono && document.getElementById(`${formPrefix}-teléfono`)) {
+    document.getElementById(`${formPrefix}-teléfono`).value = client.cliente_telefono;
+  }
+  showToast('Cliente autocompletado', 'success');
+}
+
 async function autocompleteClient(dniId, formPrefix) {
   const dniStr = document.getElementById(dniId).value.trim();
   if (!dniStr || !supabaseClient) return;
+
+  if (Object.prototype.hasOwnProperty.call(App.cache.clientsByDni, dniStr)) {
+    const cached = App.cache.clientsByDni[dniStr];
+    if (cached) applyClientAutocomplete(cached, formPrefix);
+    return;
+  }
   
   try {
-    const { data, error } = await supabaseClient
+    const { data } = await supabaseClient
       .from('contratos')
       .select('cliente_nombre, cliente_telefono')
       .eq('cliente_dni', dniStr)
+      .order('created_at', { ascending: false })
       .limit(1);
       
     if (data && data.length > 0) {
-      const client = data[0];
-      if(client.cliente_nombre) {
-        const parts = client.cliente_nombre.split(' ');
-        document.getElementById(`${formPrefix}-nombre`).value = parts[0] || '';
-        document.getElementById(`${formPrefix}-apellido`).value = parts.slice(1).join(' ') || '';
-      }
-      if(client.cliente_telefono && document.getElementById(`${formPrefix}-teléfono`)) {
-        document.getElementById(`${formPrefix}-teléfono`).value = client.cliente_telefono;
-      }
-      showToast('Cliente autocompletado', 'success');
+      App.cache.clientsByDni[dniStr] = data[0];
+      applyClientAutocomplete(data[0], formPrefix);
+    } else {
+      App.cache.clientsByDni[dniStr] = null;
     }
   } catch(e) {
     console.error('Error buscando cliente:', e);
@@ -115,12 +139,18 @@ async function doLogin() {
     showToast('Ingresá usuario y contraseña', 'error');
     return;
   }
+
+  const loginBtn = document.querySelector('#view-login button.btn-primary');
   
   if (supabaseClient) {
     try {
+      if (loginBtn) {
+        loginBtn.disabled = true;
+        loginBtn.textContent = 'Ingresando...';
+      }
       const { data, error } = await supabaseClient
         .from('usuarios')
-        .select('*')
+        .select('usuarios')
         .eq('usuarios', u)
         .eq('password', p)
         .single();
@@ -138,13 +168,19 @@ async function doLogin() {
         document.getElementById('app-header').style.display = 'block';
         document.getElementById('login-user').value = '';
         document.getElementById('login-pass').value = '';
+        loadLogo();
         navigate('home');
         showToast('Sesión iniciada', 'success');
-        resetInactivityTimer();
+        resetInactivityTimer(true);
         return;
       }
     } catch(err) {
       console.error('Error de login o usuario no encontrado:', err);
+    } finally {
+      if (loginBtn) {
+        loginBtn.disabled = false;
+        loginBtn.textContent = 'Ingresar';
+      }
     }
   }
 
@@ -155,6 +191,8 @@ async function doLogin() {
 
 function logout() {
   sessionStorage.removeItem('logged_in');
+  App.cache.history = null;
+  App.cache.pdfs = {};
   document.getElementById('app-header').style.display = 'none';
   navigate('login');
 }
@@ -219,8 +257,7 @@ async function navigate(view) {
     App.empeño.numSaved = false;
     App.servicios.contractNum = null;
     App.servicios.numSaved = false;
-    updateStats();
-    updateBadges();
+    refreshDashboardData();
     return;
   }
   
@@ -238,9 +275,17 @@ async function navigate(view) {
     updateProgress('empeño', 1);
     document.getElementById('empeño-success').style.display = 'none';
     resetForm('empeño');
-    // Assign contract number for this session
-    App.empeño.contractNum = await getNextNum('empeño');
-    document.getElementById('empeño-num-tag').textContent = '#' + padNum(App.empeño.contractNum, 3);
+    // Show cached contract number immediately and sync in background
+    const cachedNum = App.cache.nextNum.empeño || (parseInt(localStorage.getItem('empeño_num') || '0', 10) + 1);
+    App.empeño.contractNum = cachedNum;
+    document.getElementById('empeño-num-tag').textContent = '#' + padNum(cachedNum, 3);
+    getNextNum('empeño').then(freshNum => {
+      if (!App.empeño.numSaved && document.getElementById('view-empeño').classList.contains('active')) {
+        App.empeño.contractNum = freshNum;
+        App.cache.nextNum.empeño = freshNum;
+        document.getElementById('empeño-num-tag').textContent = '#' + padNum(freshNum, 3);
+      }
+    });
   }
 
   if (view === 'servicios') {
@@ -257,12 +302,17 @@ async function navigate(view) {
     document.getElementById('s-tipo').value = '';
     document.getElementById('s-tipo-label').value = '';
     resetForm('servicios');
-    App.servicios.contractNum = await getNextNum('servicios');
-    document.getElementById('servicios-num-tag').textContent = '#' + padNum(App.servicios.contractNum, 3);
-  }
-
-  if (view === 'historial') {
-    loadHistory();
+    // Show cached contract number immediately and sync in background
+    const cachedNum = App.cache.nextNum.servicios || (parseInt(localStorage.getItem('servicios_num') || '0', 10) + 1);
+    App.servicios.contractNum = cachedNum;
+    document.getElementById('servicios-num-tag').textContent = '#' + padNum(cachedNum, 3);
+    getNextNum('servicios').then(freshNum => {
+      if (!App.servicios.numSaved && document.getElementById('view-servicios').classList.contains('active')) {
+        App.servicios.contractNum = freshNum;
+        App.cache.nextNum.servicios = freshNum;
+        document.getElementById('servicios-num-tag').textContent = '#' + padNum(freshNum, 3);
+      }
+    });
   }
 }
 
@@ -639,48 +689,105 @@ function numberToWords(n) {
 // ──────────────────────────────────────────────
 // STATS & BADGES
 // ──────────────────────────────────────────────
-async function updateStats() {
-  let en = 0, sn = 0;
-  if (supabaseClient) {
-    const { count: countE } = await supabaseClient.from('contratos').select('*', { count: 'exact', head: true }).eq('tipo', 'empeño');
-    const { count: countS } = await supabaseClient.from('contratos').select('*', { count: 'exact', head: true }).eq('tipo', 'servicios');
-    en = countE || 0;
-    sn = countS || 0;
-  } else {
-    en = parseInt(localStorage.getItem('empeño_num') || '0');
-    sn = parseInt(localStorage.getItem('servicios_num') || '0');
-  }
-  document.getElementById('stat-empeño').textContent   = en;
-  document.getElementById('stat-servicios').textContent = sn;
-  document.getElementById('stat-total').textContent    = en + sn;
+function renderDashboardFromCache() {
+  const en = App.cache.counts.empeño ?? parseInt(localStorage.getItem('stat_empeño') || localStorage.getItem('empeño_num') || '0', 10);
+  const sn = App.cache.counts.servicios ?? parseInt(localStorage.getItem('stat_servicios') || localStorage.getItem('servicios_num') || '0', 10);
+  const nextE = App.cache.nextNum.empeño ?? (parseInt(localStorage.getItem('empeño_num') || '0', 10) + 1);
+  const nextS = App.cache.nextNum.servicios ?? (parseInt(localStorage.getItem('servicios_num') || '0', 10) + 1);
+
+  const statE = document.getElementById('stat-empeño');
+  const statS = document.getElementById('stat-servicios');
+  const statT = document.getElementById('stat-total');
+  const badgeE = document.getElementById('badge-empeño');
+  const badgeS = document.getElementById('badge-servicios');
+  const cfgE = document.getElementById('cfg-empeño-cnt');
+  const cfgS = document.getElementById('cfg-servicios-cnt');
+
+  if (statE) statE.textContent = en;
+  if (statS) statS.textContent = sn;
+  if (statT) statT.textContent = en + sn;
+  if (badgeE) badgeE.textContent = '#' + padNum(nextE, 3);
+  if (badgeS) badgeS.textContent = '#' + padNum(nextS, 3);
+  if (cfgE) cfgE.textContent = en;
+  if (cfgS) cfgS.textContent = sn;
 }
 
-async function updateBadges() {
-  const en = await getNextNum('empeño');
-  const sn = await getNextNum('servicios');
-  document.getElementById('badge-empeño').textContent   = '#' + padNum(en, 3);
-  document.getElementById('badge-servicios').textContent = '#' + padNum(sn, 3);
+let dashboardRefreshPromise = null;
+async function refreshDashboardData(force = false) {
+  renderDashboardFromCache();
+  if (!supabaseClient) return;
+
+  const now = Date.now();
+  if (!force && App.cache.statsLoadedAt && (now - App.cache.statsLoadedAt) < 15000) {
+    return;
+  }
+  if (dashboardRefreshPromise) return await dashboardRefreshPromise;
+
+  dashboardRefreshPromise = (async () => {
+    try {
+      const [resCountE, resCountS, resLastE, resLastS] = await Promise.all([
+        supabaseClient.from('contratos').select('id', { count: 'exact', head: true }).eq('tipo', 'empeño'),
+        supabaseClient.from('contratos').select('id', { count: 'exact', head: true }).eq('tipo', 'servicios'),
+        supabaseClient.from('contratos').select('num_contrato').eq('tipo', 'empeño').order('created_at', { ascending: false }).limit(1),
+        supabaseClient.from('contratos').select('num_contrato').eq('tipo', 'servicios').order('created_at', { ascending: false }).limit(1),
+      ]);
+
+      if (!resCountE.error && typeof resCountE.count === 'number') {
+        App.cache.counts.empeño = resCountE.count;
+        localStorage.setItem('stat_empeño', String(resCountE.count));
+      }
+      if (!resCountS.error && typeof resCountS.count === 'number') {
+        App.cache.counts.servicios = resCountS.count;
+        localStorage.setItem('stat_servicios', String(resCountS.count));
+      }
+
+      const parseNext = (res, type) => {
+        if (!res.error && res.data && res.data.length > 0 && res.data[0].num_contrato) {
+          const match = res.data[0].num_contrato.match(/\d+/);
+          if (match) return parseInt(match[0], 10) + 1;
+        }
+        return parseInt(localStorage.getItem(`${type}_num`) || '0', 10) + 1;
+      };
+
+      App.cache.nextNum.empeño = parseNext(resLastE, 'empeño');
+      App.cache.nextNum.servicios = parseNext(resLastS, 'servicios');
+      localStorage.setItem('empeño_num', String(App.cache.nextNum.empeño - 1));
+      localStorage.setItem('servicios_num', String(App.cache.nextNum.servicios - 1));
+      App.cache.statsLoadedAt = Date.now();
+
+      renderDashboardFromCache();
+    } catch (e) {
+      console.error('Error actualizando estadísticas:', e);
+    } finally {
+      dashboardRefreshPromise = null;
+    }
+  })();
+
+  return await dashboardRefreshPromise;
 }
+
+function updateStats() { return refreshDashboardData(); }
+function updateBadges() { return refreshDashboardData(); }
 
 // ──────────────────────────────────────────────
 // LOGO MANAGEMENT
 // ──────────────────────────────────────────────
 async function loadLogo() {
-  if (supabaseClient) {
-    try {
-      const { data, error } = await supabaseClient.from('configuracion').select('valor').eq('clave', 'genesis_logo').single();
-      if (data && data.valor) {
-        App.logo = data.valor;
-        updateUILogo();
-        return;
-      }
-    } catch(e) { console.error('Error fetching logo', e); }
-  }
+  updateUILogo();
   const saved = localStorage.getItem('genesis_logo');
   if (saved) {
     App.logo = saved;
+    return;
   }
-  updateUILogo();
+  if (supabaseClient) {
+    try {
+      const { data } = await supabaseClient.from('configuracion').select('valor').eq('clave', 'genesis_logo').single();
+      if (data && data.valor) {
+        App.logo = data.valor;
+        try { localStorage.setItem('genesis_logo', data.valor); } catch (_) {}
+      }
+    } catch(e) { console.error('Error fetching logo', e); }
+  }
 }
 
 function updateUILogo() {
@@ -705,21 +812,10 @@ function applyLogoToUI(base64) {
 // ──────────────────────────────────────────────
 // SETTINGS MODAL
 // ──────────────────────────────────────────────
-async function openSettings() {
-  let en = 0, sn = 0;
-  if (supabaseClient) {
-    const { count: countE } = await supabaseClient.from('contratos').select('*', { count: 'exact', head: true }).eq('tipo', 'empeño');
-    const { count: countS } = await supabaseClient.from('contratos').select('*', { count: 'exact', head: true }).eq('tipo', 'servicios');
-    en = countE || 0;
-    sn = countS || 0;
-  } else {
-    en = parseInt(localStorage.getItem('empeño_num') || '0');
-    sn = parseInt(localStorage.getItem('servicios_num') || '0');
-  }
-  document.getElementById('cfg-empeño-cnt').textContent   = en;
-  document.getElementById('cfg-servicios-cnt').textContent = sn;
-
+function openSettings() {
+  renderDashboardFromCache();
   document.getElementById('modal-settings').style.display = 'flex';
+  refreshDashboardData();
 }
 
 function closeSettings(event) {
@@ -739,8 +835,8 @@ function resetCounters() {
   if (!confirm('¿Reiniciar la numeración al #001? Esta acción no borra los contratos existentes.')) return;
   localStorage.setItem('empeño_num', '0');
   localStorage.setItem('servicios_num', '0');
-  updateStats();
-  updateBadges();
+  App.cache.nextNum = { empeño: 1, servicios: 1 };
+  renderDashboardFromCache();
   document.getElementById('cfg-empeño-cnt').textContent = '0';
   document.getElementById('cfg-servicios-cnt').textContent = '0';
   showToast('Numeración reiniciada al #001 ✓', 'success');
@@ -750,8 +846,7 @@ function resetCounters() {
 // NEW CONTRACT
 // ──────────────────────────────────────────────
 function startNewContract(type) {
-  navigate('home');
-  setTimeout(() => navigate(type), 80);
+  navigate(type);
 }
 
 // ──────────────────────────────────────────────
@@ -764,7 +859,7 @@ function generatePDF(type, copyType) {
 
 function createEmpeñoDoc(isCliente) {
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
 
   const num    = padNum(App.empeño.contractNum, 4);
   const nombre = `${g('e-nombre')} ${g('e-apellido')}`;
@@ -979,7 +1074,7 @@ async function generateEmpeñoPDF(copyType) {
 // ──────────────────────────────────────────────
 function createServiciosDoc(isCliente) {
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
 
   const num    = padNum(App.servicios.contractNum, 4);
   const nombre = `${g('s-nombre')} ${g('s-apellido')}`;
@@ -1273,8 +1368,6 @@ function savePDF(doc, filename) {
 }
 function showSuccess(type) {
   document.getElementById(`${type}-success`).style.display = 'flex';
-  updateStats();
-  updateBadges();
 }
 
 function showToast(msg, type) {
@@ -1375,6 +1468,20 @@ async function confirmContract(type, showToasts = true) {
       if (saved) {
         saveNum(type, state.contractNum);
         state.numSaved = true;
+        App.cache.history = null;
+        if (App.cache.counts[type] !== null) {
+          App.cache.counts[type] += 1;
+          localStorage.setItem(`stat_${type}`, String(App.cache.counts[type]));
+        }
+        App.cache.nextNum[type] = state.contractNum + 1;
+        App.cache.statsLoadedAt = Date.now();
+        if (contractData.cliente_dni) {
+          App.cache.clientsByDni[contractData.cliente_dni] = {
+            cliente_nombre: contractData.cliente_nombre,
+            cliente_telefono: contractData.cliente_telefono,
+          };
+        }
+        renderDashboardFromCache();
         if (btn) {
           btn.disabled = false;
           btn.textContent = '✅ Contrato Guardado';
@@ -1425,69 +1532,55 @@ async function saveContractToSupabase(contractData) {
   }
 }
 
-async function loadHistory() {
-  const tbody = document.getElementById('historial-tbody');
-  if (!tbody || !supabaseClient) return;
-  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:16px;">Cargando...</td></tr>';
-  
+function downloadDataUriAsPDF(dataUri, filename) {
+  if (!dataUri) {
+    showToast('PDF no disponible', 'error');
+    return;
+  }
   try {
-    const { data, error } = await supabaseClient
-      .from('contratos')
-      .select('id, created_at, tipo, num_contrato, cliente_nombre, monto_precio, estado_pago')
-      .order('created_at', { ascending: false })
-      .limit(50);
-      
-    if (error) throw error;
-    
-    if (!data || data.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:16px;">No hay contratos guardados aún.</td></tr>';
-      return;
+    const parts = dataUri.split(',');
+    const base64 = (parts.length > 1 ? parts[1] : parts[0]).replace(/\s/g, '');
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
     }
-    
-    tbody.innerHTML = data.map(c => `
-      <tr style="border-bottom: 1px solid var(--c-border);">
-        <td style="padding:12px 8px;">${new Date(c.created_at).toLocaleDateString()}</td>
-        <td style="padding:12px 8px; text-transform:capitalize;">${c.tipo}</td>
-        <td style="padding:12px 8px;">${c.num_contrato}</td>
-        <td style="padding:12px 8px;">${c.cliente_nombre}</td>
-        <td style="padding:12px 8px;">$${c.monto_precio}</td>
-        <td style="padding:12px 8px;">
-          <button onclick="toggleEstadoPago('${c.id}', '${c.estado_pago || 'pendiente'}')" 
-                  style="border:none; border-radius:12px; padding:4px 10px; font-size:12px; cursor:pointer; font-weight:bold;
-                         background: ${c.estado_pago === 'pagado' ? 'rgba(34, 197, 94, 0.2)' : c.estado_pago === 'vencido' ? 'rgba(234, 179, 8, 0.2)' : 'rgba(239, 68, 68, 0.2)'}; 
-                         color: ${c.estado_pago === 'pagado' ? '#22C55E' : c.estado_pago === 'vencido' ? '#EAB308' : '#EF4444'};">
-            ${c.estado_pago === 'pagado' ? '✅ Pagado' : c.estado_pago === 'vencido' ? '⚠️ Vencido' : '❌ Pendiente'}
-          </button>
-        </td>
-        <td style="padding:12px 8px;">
-<div style="display:flex; gap:8px;">
-            <button onclick="downloadPDFFromDB('${c.id}', 'cliente', '${c.num_contrato.replace(' ', '')}', '${c.cliente_nombre.replace(/\s+/g, '_')}')" style="background:none; border:none; cursor:pointer; font-size:20px; filter:grayscale(1) brightness(1.2) sepia(1) hue-rotate(90deg) saturate(3);" title="Original (Cliente)">📄</button>
-            <button onclick="downloadPDFFromDB('${c.id}', 'negocio', '${c.num_contrato.replace(' ', '')}', '${c.cliente_nombre.replace(/\s+/g, '_')}')" style="background:none; border:none; cursor:pointer; font-size:20px; filter:grayscale(1) brightness(1.2) sepia(1) hue-rotate(180deg) saturate(3);" title="Copia (Negocio)">📄</button>
-          </div>
-</td>
-      </tr>
-    `).join('');
-  } catch (err) {
-    console.error('Error cargando historial', err);
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:16px; color:red;">Error al cargar el historial.</td></tr>';
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.type = 'application/pdf';
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      if (link.parentNode) document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }, 10000);
+  } catch (e) {
+    console.error('Fallback descarga directa PDF:', e);
+    const link = document.createElement('a');
+    link.href = dataUri;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   }
 }
 
 window.downloadPDFFromDB = async function(id, tipoCopia, numContrato, clienteNombre) {
   if (!supabaseClient) return;
-  
-  // Show a loading toast or alert
-  const toast = document.createElement('div');
-  toast.innerText = 'Descargando PDF...';
-  toast.style.position = 'fixed';
-  toast.style.bottom = '20px';
-  toast.style.right = '20px';
-  toast.style.background = 'var(--c-primary)';
-  toast.style.color = '#fff';
-  toast.style.padding = '12px 24px';
-  toast.style.borderRadius = '8px';
-  toast.style.zIndex = '9999';
-  document.body.appendChild(toast);
+
+  const label = tipoCopia === 'cliente' ? 'CLIENTE' : 'NEGOCIO';
+  const filename = `Contrato_${numContrato}_${clienteNombre}_${label}.pdf`;
+  const cacheKey = `${id}_${tipoCopia}`;
+
+  if (App.cache.pdfs[cacheKey]) {
+    downloadDataUriAsPDF(App.cache.pdfs[cacheKey], filename);
+    return;
+  }
+
+  showToast('Descargando PDF...', '');
 
   try {
     const colName = tipoCopia === 'cliente' ? 'pdf_base64' : 'pdf_base64_copia';
@@ -1499,40 +1592,16 @@ window.downloadPDFFromDB = async function(id, tipoCopia, numContrato, clienteNom
 
     if (error) throw error;
     if (!data || !data[colName]) {
-      alert('El PDF no está disponible para este contrato.');
-      toast.remove();
+      showToast('El PDF no está disponible para este contrato', 'error');
       return;
     }
 
-    const a = document.createElement('a');
-    a.href = data[colName];
-    const label = tipoCopia === 'cliente' ? 'CLIENTE' : 'NEGOCIO';
-    a.download = `Contrato_${numContrato}_${clienteNombre}_${label}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    App.cache.pdfs[cacheKey] = data[colName];
+    downloadDataUriAsPDF(data[colName], filename);
+    showToast('¡PDF descargado!', 'success');
   } catch (err) {
     console.error('Error descargando PDF:', err);
-    alert('Hubo un error al intentar descargar el PDF.');
-  } finally {
-    if (toast.parentNode) toast.remove();
-  }
-}
-
-window.toggleEstadoPago = async function(id, currentEstado) {
-  if (!supabaseClient) return;
-  let nuevoEstado = 'pendiente';
-  if (currentEstado === 'pendiente' || !currentEstado) nuevoEstado = 'pagado';
-  else if (currentEstado === 'pagado') nuevoEstado = 'vencido';
-  else if (currentEstado === 'vencido') nuevoEstado = 'pendiente';
-  
-  try {
-    const { error } = await supabaseClient.from('contratos').update({ estado_pago: nuevoEstado }).eq('id', id);
-    if (error) throw error;
-    loadHistory();
-  } catch (err) {
-    console.error('Error actualizando pago:', err);
-    showToast('Error actualizando el estado de pago', 'error');
+    showToast('Hubo un error al descargar el PDF', 'error');
   }
 };
 
@@ -1624,34 +1693,26 @@ function getStateColor(state) {
   return 'var(--c-warning)';
 }
 
-async function loadHistory() {
-  const tbody = document.getElementById('historial-tbody');
-  if (!tbody || !supabaseClient) return;
-  
-  tbody.innerHTML = '<tr><td colspan="7" style="padding:16px; text-align:center;">Cargando...</td></tr>';
-  
-  try {
-    const { data, error } = await supabaseClient.from('contratos').select('*').order('created_at', { ascending: false }).limit(50);
-    if (error) throw error;
-    
-    if (!data || data.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" style="padding:16px; text-align:center;">No hay contratos guardados.</td></tr>';
-      return;
-    }
-    
-    tbody.innerHTML = '';
-    data.forEach(c => {
-      const safeName = (c.cliente_nombre || 'SinNombre').replace(/\s+/g, '_');
-      const safeNum = (c.num_contrato || '').replace(' ', '');
-      const estado = (c.estado_pago || 'pendiente').toLowerCase();
-      
-      const row = document.createElement('tr');
-      row.style.borderBottom = '1px solid var(--c-border)';
-      row.innerHTML = `
+let historyRequestSeq = 0;
+
+function renderHistoryRows(tbody, data) {
+  if (!data || data.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" style="padding:16px; text-align:center;">No hay contratos guardados.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = data.map(c => {
+    const safeName = (c.cliente_nombre || 'SinNombre').replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]+/g, '_');
+    const safeNum = (c.num_contrato || '').replace(/[^a-zA-Z0-9_-]+/g, '');
+    const estado = (c.estado_pago || 'pendiente').toLowerCase();
+    const tipoLabel = (c.tipo || '').toUpperCase();
+
+    return `
+      <tr style="border-bottom:1px solid var(--c-border);">
         <td style="padding:12px 10px; vertical-align:middle;">${new Date(c.created_at).toLocaleDateString()}</td>
         <td style="padding:12px 10px; vertical-align:middle;">
           <span style="background:${c.tipo === 'empeño' ? 'var(--c-primary)' : 'var(--c-secondary)'}; color:#fff; padding:4px 8px; border-radius:12px; font-size:12px; font-weight:600;">
-            ${c.tipo.toUpperCase()}
+            ${tipoLabel}
           </span>
         </td>
         <td style="padding:12px 10px; vertical-align:middle;"><b>${c.num_contrato || ''}</b></td>
@@ -1667,16 +1728,60 @@ async function loadHistory() {
         </td>
         <td style="padding:12px 10px; vertical-align:middle; text-align:center;">
           <div style="display:flex; gap:6px; justify-content:center;">
-            <button class="btn-outline" style="padding:6px 8px; font-size:14px;" onclick="downloadBase64PDF('${c.pdf_base64}', 'Contrato_${safeNum}_${safeName}_CLIENTE.pdf')" title="Original">📄</button>
-            ${c.pdf_base64_copia ? `<button class="btn-outline" style="padding:6px 8px; font-size:14px;" onclick="downloadBase64PDF('${c.pdf_base64_copia}', 'Contrato_${safeNum}_${safeName}_NEGOCIO.pdf')" title="Copia">📑</button>` : ''}
+            <button class="btn-outline" style="padding:6px 8px; font-size:14px;" onclick="downloadPDFFromDB('${c.id}', 'cliente', '${safeNum}', '${safeName}')" title="Original (Cliente)">📄</button>
+            <button class="btn-outline" style="padding:6px 8px; font-size:14px;" onclick="downloadPDFFromDB('${c.id}', 'negocio', '${safeNum}', '${safeName}')" title="Copia (Negocio)">📑</button>
           </div>
         </td>
-      `;
-      tbody.appendChild(row);
+      </tr>
+    `;
+  }).join('');
+
+  const searchInput = document.getElementById('historial-search');
+  if (searchInput && searchInput.value.trim()) {
+    filterHistory();
+  }
+}
+
+async function loadHistory(forceRefresh = false) {
+  const tbody = document.getElementById('historial-tbody');
+  if (!tbody || !supabaseClient) return;
+
+  const reqId = ++historyRequestSeq;
+  const hasCache = Array.isArray(App.cache.history);
+
+  if (hasCache && !forceRefresh) {
+    renderHistoryRows(tbody, App.cache.history);
+  } else {
+    tbody.innerHTML = '<tr><td colspan="7" style="padding:16px; text-align:center;">Cargando...</td></tr>';
+  }
+  
+  try {
+    const { data, error } = await supabaseClient
+      .from('contratos')
+      .select('id, created_at, tipo, num_contrato, cliente_nombre, cliente_dni, cliente_telefono, monto_precio, estado_pago')
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (error) throw error;
+    if (reqId !== historyRequestSeq) return;
+
+    App.cache.history = data || [];
+    App.cache.history.forEach(c => {
+      if (c.cliente_dni && !App.cache.clientsByDni[c.cliente_dni]) {
+        App.cache.clientsByDni[c.cliente_dni] = {
+          cliente_nombre: c.cliente_nombre,
+          cliente_telefono: c.cliente_telefono,
+        };
+      }
     });
+
+    renderHistoryRows(tbody, App.cache.history);
   } catch(e) {
     console.error('Error cargando historial:', e);
-    tbody.innerHTML = '<tr><td colspan="7" style="padding:16px; text-align:center; color:var(--c-danger);">Error al cargar historial. Verifica RLS.</td></tr>';
+    if (!hasCache) {
+      tbody.innerHTML = '<tr><td colspan="7" style="padding:16px; text-align:center; color:var(--c-danger);">Error al cargar historial. Reintentá en unos segundos.</td></tr>';
+    }
+    showToast('Error al cargar el historial', 'error');
   }
 }
 
@@ -1716,23 +1821,18 @@ async function updateContractState(id, selectEl) {
     if (!data || data.length === 0) {
       throw new Error('No se actualizó el registro en Supabase (verificar permisos RLS de UPDATE)');
     }
+    if (Array.isArray(App.cache.history)) {
+      const item = App.cache.history.find(c => String(c.id) === String(id));
+      if (item) item.estado_pago = nuevoEstado;
+    }
     showToast('Estado actualizado', 'success');
   } catch(e) {
     console.error('Error al actualizar estado:', e);
     showToast('Error al actualizar', 'error');
-    loadHistory();
+    loadHistory(true);
   }
 }
 
 function downloadBase64PDF(base64Str, filename) {
-  if (!base64Str) {
-    showToast('PDF no disponible', 'error');
-    return;
-  }
-  const link = document.createElement('a');
-  link.href = base64Str;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  downloadDataUriAsPDF(base64Str, filename);
 }
