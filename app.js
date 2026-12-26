@@ -77,6 +77,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (sessionStorage.getItem('logged_in') === 'true') {
     document.getElementById('app-header').style.display = 'block';
     loadLogo();
+    loadLenderSettings();
     navigate('home');
     resetInactivityTimer(true);
   } else {
@@ -169,6 +170,7 @@ async function doLogin() {
         document.getElementById('login-user').value = '';
         document.getElementById('login-pass').value = '';
         loadLogo();
+        loadLenderSettings();
         navigate('home');
         showToast('Sesión iniciada', 'success');
         resetInactivityTimer(true);
@@ -275,6 +277,7 @@ async function navigate(view) {
     updateProgress('empeño', 1);
     document.getElementById('empeño-success').style.display = 'none';
     resetForm('empeño');
+    updateLenderBanner();
     // Show cached contract number immediately and sync in background
     const cachedNum = App.cache.nextNum.empeño || (parseInt(localStorage.getItem('empeño_num') || '0', 10) + 1);
     App.empeño.contractNum = cachedNum;
@@ -316,24 +319,98 @@ async function navigate(view) {
   }
 }
 
+function setFormLocked(type, locked) {
+  const prefix = type === 'empeño' ? 'e' : 's';
+  for (let i = 1; i <= 3; i++) {
+    const stepEl = document.getElementById(`${prefix}step-${i}`);
+    if (!stepEl) continue;
+    stepEl.querySelectorAll('input, select, textarea').forEach(el => {
+      el.disabled = locked;
+    });
+  }
+  if (type === 'empeño') {
+    const chkPapel = document.getElementById('e-firma-papel');
+    if (chkPapel) chkPapel.disabled = locked;
+    const lockedBanner = document.getElementById('empeño-locked-banner');
+    if (lockedBanner) lockedBanner.style.display = locked ? 'flex' : 'none';
+  }
+}
+
+function toggleSinSerie() {
+  const chk = document.getElementById('e-sin-serie');
+  const input = document.getElementById('e-serie');
+  const req = document.getElementById('e-serie-req');
+  if (!chk || !input) return;
+  if (chk.checked) {
+    input.value = '';
+    input.disabled = true;
+    input.placeholder = 'No posee / ilegible (detallá señas particulares abajo)';
+    if (req) req.style.display = 'none';
+  } else {
+    input.disabled = App.empeño.numSaved;
+    input.placeholder = 'Ej: S/N F33201... o IMEI 354829... (obligatorio salvo marca explícita)';
+    if (req) req.style.display = '';
+  }
+}
+
+function toggleMedioEntrega() {
+  const medio = g('e-medio-entrega');
+  const grp = document.getElementById('e-comprobante-group');
+  if (grp) grp.style.display = medio === 'transferencia' ? 'flex' : 'none';
+}
+
+function toggleEmpeñoSigPad() {
+  const chk = document.getElementById('e-firma-papel');
+  const wrap = document.getElementById('e-sig-wrap');
+  if (!chk || !wrap) return;
+  const showPad = !chk.checked;
+  wrap.style.display = showPad ? 'block' : 'none';
+  if (showPad) {
+    setTimeout(() => initSignaturePad('empeño'), 60);
+  }
+}
+
 function resetForm(type) {
+  setFormLocked(type, false);
   const btn = document.querySelector(`button[onclick="confirmContract('${type}')"]`);
   if (btn) {
     btn.disabled = false;
     btn.textContent = '💾 Guardar y Confirmar Contrato';
   }
   if (type === 'empeño') {
-    const ids = ['e-nombre','e-apellido','e-dni','e-teléfono','e-dirección',
-                 'e-artículo','e-marca','e-modelo','e-color','e-valor',
-                 'e-monto','e-tasa','e-plazo','e-obs'];
+    const ids = ['e-nombre','e-apellido','e-dni','e-teléfono','e-email','e-dirección',
+                 'e-artículo','e-marca','e-modelo','e-serie','e-color','e-accesorios','e-valor','e-fallas',
+                 'e-monto','e-comprobante','e-tasa','e-punitorio','e-obs'];
     ids.forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    const plazo = document.getElementById('e-plazo');
+    if (plazo) plazo.value = '30';
     const estado = document.getElementById('e-estado');
     if (estado) estado.value = '';
     const periodo = document.getElementById('e-periodo');
     if (periodo) periodo.value = 'mensual';
+    const medioEnt = document.getElementById('e-medio-entrega');
+    if (medioEnt) medioEnt.value = 'efectivo';
+    const medioPag = document.getElementById('e-medio-pago');
+    if (medioPag) medioPag.selectedIndex = 0;
+    const sinSerie = document.getElementById('e-sin-serie');
+    if (sinSerie) sinSerie.checked = false;
+    toggleSinSerie();
+    toggleMedioEntrega();
+    const chkDni = document.getElementById('e-chk-dni');
+    if (chkDni) chkDni.checked = true;
+    const chkFotos = document.getElementById('e-chk-fotos');
+    if (chkFotos) chkFotos.checked = true;
+    const chkBloq = document.getElementById('e-chk-bloqueos');
+    if (chkBloq) chkBloq.checked = false;
+    const chkPapel = document.getElementById('e-firma-papel');
+    if (chkPapel) chkPapel.checked = true;
+    toggleEmpeñoSigPad();
+    const alerts = document.getElementById('e-legal-alerts');
+    if (alerts) { alerts.style.display = 'none'; alerts.innerHTML = ''; }
     document.getElementById('e-venc-display').textContent = '—';
     document.getElementById('e-total-display').textContent = '$ —';
     setTodayDates();
+    recalcularEmpeño();
   }
   if (type === 'servicios') {
     const ids = ['s-nombre','s-apellido','s-dni','s-teléfono','s-email','s-dirección',
@@ -364,7 +441,9 @@ function nextStep(type, current) {
   // Init signature pad when reaching step 4
   if (next === 4) {
     setTimeout(() => {
-      initSignaturePad(type);
+      if (type === 'servicios' || !document.getElementById('e-firma-papel')?.checked) {
+        initSignaturePad(type);
+      }
       updatePreview(type);
     }, 100);
   }
@@ -415,19 +494,32 @@ function validateStep(type, step) {
     if (step === 1) {
       if (!val('e-nombre'))    { shakeField('e-nombre');   showToast('Ingresá el nombre del cliente', 'error'); return false; }
       if (!val('e-apellido'))  { shakeField('e-apellido'); showToast('Ingresá el apellido del cliente', 'error'); return false; }
-      if (!val('e-dni'))       { shakeField('e-dni');      showToast('Ingresá el DNI del cliente', 'error'); return false; }
-      if (!val('e-dirección')) { shakeField('e-dirección');showToast('Ingresá el domicilio del cliente', 'error'); return false; }
+      const dniClean = g('e-dni').replace(/\D/g, '');
+      if (!/^\d{7,9}$/.test(dniClean)) { shakeField('e-dni'); showToast('Ingresá un DNI válido (7 a 9 dígitos)', 'error'); return false; }
+      if (!val('e-teléfono'))  { shakeField('e-teléfono'); showToast('Ingresá el teléfono/WhatsApp del cliente', 'error'); return false; }
+      if (g('e-dirección').length < 6) { shakeField('e-dirección'); showToast('Ingresá el domicilio completo (calle y altura)', 'error'); return false; }
       if (!val('e-fecha'))     { shakeField('e-fecha');    showToast('Seleccioná la fecha del contrato', 'error'); return false; }
     }
     if (step === 2) {
-      if (!val('e-artículo'))  { shakeField('e-artículo'); showToast('Describí el artículo en empeño', 'error'); return false; }
+      if (!val('e-artículo'))  { shakeField('e-artículo'); showToast('Describí el artículo en garantía', 'error'); return false; }
+      if (!val('e-marca'))     { shakeField('e-marca');    showToast('Ingresá la marca del artículo', 'error'); return false; }
+      if (!val('e-modelo'))    { shakeField('e-modelo');   showToast('Ingresá el modelo exacto del artículo', 'error'); return false; }
+      const sinSerie = document.getElementById('e-sin-serie')?.checked;
+      if (!sinSerie && !val('e-serie')) { shakeField('e-serie'); showToast('Ingresá el N° de serie/IMEI o marcá "No posee / ilegible"', 'error'); return false; }
+      if (!val('e-color'))     { shakeField('e-color');    showToast('Indicá color y señas particulares del bien', 'error'); return false; }
+      if (!val('e-accesorios')){ shakeField('e-accesorios'); showToast('Detallá los accesorios incluidos (o escribí "Sin accesorios")', 'error'); return false; }
       if (!val('e-estado'))    { shakeField('e-estado');   showToast('Seleccioná el estado del artículo', 'error'); return false; }
-      if (!val('e-valor'))     { shakeField('e-valor');    showToast('Ingresá el valor estimado del artículo', 'error'); return false; }
+      if (!(parseFloat(g('e-valor')) > 0)) { shakeField('e-valor'); showToast('Ingresá el valor estimado de tasación', 'error'); return false; }
     }
     if (step === 3) {
-      if (!val('e-monto'))     { shakeField('e-monto');    showToast('Ingresá el monto del préstamo', 'error'); return false; }
-      if (!val('e-tasa'))      { shakeField('e-tasa');     showToast('Ingresá la tasa de interés', 'error'); return false; }
-      if (!val('e-plazo'))     { shakeField('e-plazo');    showToast('Ingresá el plazo en días', 'error'); return false; }
+      if (!(parseFloat(g('e-monto')) > 0)) { shakeField('e-monto'); showToast('Ingresá el monto prestado (mayor a 0)', 'error'); return false; }
+      if (g('e-medio-entrega') === 'transferencia' && !val('e-comprobante')) {
+        shakeField('e-comprobante');
+        showToast('Ingresá el CBU/Alias y N° de comprobante de transferencia', 'error');
+        return false;
+      }
+      if (g('e-tasa') === '' || parseFloat(g('e-tasa')) < 0) { shakeField('e-tasa'); showToast('Ingresá la tasa de interés compensatorio', 'error'); return false; }
+      if (!(parseInt(g('e-plazo'), 10) > 0)) { shakeField('e-plazo'); showToast('Ingresá el plazo en días (mayor a 0)', 'error'); return false; }
     }
   }
 
@@ -471,30 +563,88 @@ function shakeField(id) {
 // ──────────────────────────────────────────────
 // FORM LOGIC
 // ──────────────────────────────────────────────
-function recalcularEmpeño() {
-  const monto = parseFloat(document.getElementById('e-monto').value) || 0;
-  const tasa  = parseFloat(document.getElementById('e-tasa').value) || 0;
-  const plazo = parseInt(document.getElementById('e-plazo').value) || 0;
+function calcEmpeñoFinanciero() {
+  const monto = parseFloat(g('e-monto')) || 0;
+  const valor = parseFloat(g('e-valor')) || 0;
+  const tasa = parseFloat(g('e-tasa')) || 0;
+  const punitorio = parseFloat(g('e-punitorio')) || 0;
+  const periodo = g('e-periodo') || 'mensual';
+  const plazo = parseInt(g('e-plazo'), 10) || 0;
+  const fecha = g('e-fecha');
 
-  // Calculate vencimiento
-  if (plazo > 0 && val('e-fecha')) {
-    const fechaBase = new Date(document.getElementById('e-fecha').value + 'T12:00:00');
+  let interes = 0;
+  let tasaMensualEq = tasa;
+  if (monto > 0 && tasa > 0) {
+    if (periodo === 'mensual') {
+      interes = monto * (tasa / 100) * (plazo > 0 ? plazo / 30 : 1);
+      tasaMensualEq = tasa;
+    } else if (periodo === 'quincenal') {
+      interes = monto * (tasa / 100) * (plazo > 0 ? plazo / 15 : 1);
+      tasaMensualEq = tasa * 2;
+    } else if (periodo === 'semanal') {
+      interes = monto * (tasa / 100) * (plazo > 0 ? plazo / 7 : 1);
+      tasaMensualEq = tasa * (30 / 7);
+    } else if (periodo === 'diario') {
+      interes = monto * (tasa / 100) * (plazo > 0 ? plazo : 1);
+      tasaMensualEq = tasa * 30;
+    } else {
+      interes = monto * (tasa / 100);
+      tasaMensualEq = plazo > 0 ? (tasa / plazo) * 30 : tasa;
+    }
+  }
+  interes = Math.round(interes * 100) / 100;
+  const total = Math.round((monto + interes) * 100) / 100;
+
+  let vencStr = '—';
+  let vencISO = '';
+  if (plazo > 0 && fecha) {
+    const fechaBase = new Date(fecha + 'T12:00:00');
     const venc = new Date(fechaBase);
     venc.setDate(venc.getDate() + plazo);
-    document.getElementById('e-venc-display').textContent = formatDate(venc.toISOString().split('T')[0]);
-  } else {
-    document.getElementById('e-venc-display').textContent = '—';
+    vencISO = venc.toISOString().split('T')[0];
+    vencStr = formatDate(vencISO);
   }
 
-  // Calculate total
-  if (monto > 0 && tasa > 0) {
-    const interés = monto * (tasa / 100);
-    const total = monto + interés;
-    document.getElementById('e-total-display').textContent = formatCurrency(total);
-  } else if (monto > 0) {
-    document.getElementById('e-total-display').textContent = formatCurrency(monto);
+  return { monto, valor, tasa, punitorio, periodo, plazo, interes, total, tasaMensualEq, vencStr, vencISO };
+}
+
+function recalcularEmpeño() {
+  const f = calcEmpeñoFinanciero();
+
+  const vencEl = document.getElementById('e-venc-display');
+  if (vencEl) vencEl.textContent = f.vencStr;
+
+  const totalEl = document.getElementById('e-total-display');
+  if (totalEl) {
+    if (f.monto > 0) {
+      totalEl.textContent = f.interes > 0
+        ? `${formatCurrency(f.total)} (Interés: ${formatCurrency(f.interes)})`
+        : formatCurrency(f.monto);
+    } else {
+      totalEl.textContent = '$ —';
+    }
+  }
+
+  const alertsEl = document.getElementById('e-legal-alerts');
+  if (!alertsEl) return;
+  const msgs = [];
+  if (f.tasaMensualEq > 25) {
+    msgs.push(`<div class="legal-banner legal-banner-danger" style="margin-bottom:8px;"><span>🚨</span><div><strong>Riesgo legal alto (tasa equiv. ${f.tasaMensualEq.toFixed(1)}% mensual):</strong> En Argentina una tasa muy superior al costo medio bancario puede ser reducida de oficio por un juez (<strong>Art. 771 CCyCN</strong>) o cuestionada por usura (<strong>Art. 175 bis C.P.</strong>). Validá esta tasa con un abogado en Corrientes.</div></div>`);
+  } else if (f.tasaMensualEq > 15) {
+    msgs.push(`<div class="legal-banner legal-banner-warn" style="margin-bottom:8px;"><span>⚠️</span><div><strong>Atención tasa de interés (equiv. ${f.tasaMensualEq.toFixed(1)}% mensual):</strong> Procurá mantener la tasa dentro de parámetros razonables de plaza para evitar reducciones judiciales (<strong>Art. 771 CCyCN</strong>).</div></div>`);
+  }
+  if (f.valor > 0 && f.monto > f.valor) {
+    msgs.push(`<div class="legal-banner legal-banner-warn" style="margin-bottom:8px;"><span>⚠️</span><div><strong>Garantía insuficiente:</strong> El monto prestado (${formatCurrency(f.monto)}) supera el valor estimado del bien (${formatCurrency(f.valor)}).</div></div>`);
+  }
+  if (f.valor > 0 && f.total > 0 && f.valor >= f.total * 1.8) {
+    msgs.push(`<div class="legal-banner legal-banner-info" style="margin-bottom:0;"><span>ℹ️</span><div><strong>Art. 2229 CCyCN:</strong> Como el bien vale bastante más que la deuda, ante incumplimiento el contrato prevé liquidación a valor de mercado con <strong>rendición de cuentas y devolución del saldo remanente</strong> al cliente (prohibición de pacto comisorio).</div></div>`);
+  }
+  if (msgs.length > 0) {
+    alertsEl.innerHTML = msgs.join('');
+    alertsEl.style.display = 'block';
   } else {
-    document.getElementById('e-total-display').textContent = '$ —';
+    alertsEl.innerHTML = '';
+    alertsEl.style.display = 'none';
   }
 }
 
@@ -542,30 +692,29 @@ function clearSignature(type) {
 // ──────────────────────────────────────────────
 function updatePreview(type) {
   if (type === 'empeño') {
-    const monto = parseFloat(document.getElementById('e-monto').value) || 0;
-    const tasa  = parseFloat(document.getElementById('e-tasa').value) || 0;
-    const total = monto + monto * (tasa / 100);
-    const plazo = parseInt(document.getElementById('e-plazo').value) || 0;
-
-    let vencStr = '—';
-    if (plazo > 0 && val('e-fecha')) {
-      const base = new Date(document.getElementById('e-fecha').value + 'T12:00:00');
-      base.setDate(base.getDate() + plazo);
-      vencStr = formatDate(base.toISOString().split('T')[0]);
-    }
+    const f = calcEmpeñoFinanciero();
+    const lender = getLenderConfig();
+    const sinSerie = document.getElementById('e-sin-serie')?.checked;
+    const serieTxt = sinSerie ? 'No posee / ilegible' : (g('e-serie') || '—');
+    const medioEnt = g('e-medio-entrega') === 'transferencia'
+      ? `Transferencia (${g('e-comprobante') || 'sin ref.'})`
+      : 'Efectivo';
 
     const items = [
+      { l: 'Prestamista', v: `${lender.titular} — ${lender.domicilio || 'Sin domicilio configurado'}`, full: true },
       { l: 'Cliente', v: `${g('e-nombre')} ${g('e-apellido')}` },
-      { l: 'DNI', v: g('e-dni') },
-      { l: 'Artículo', v: g('e-artículo'), full: true },
-      { l: 'Marca / Modelo', v: `${g('e-marca')} ${g('e-modelo')}`.trim() || '—' },
-      { l: 'Estado', v: g('e-estado') || '—' },
-      { l: 'Valor estimado', v: g('e-valor') ? formatCurrency(g('e-valor')) : '—' },
-      { l: 'Monto del préstamo', v: formatCurrency(monto), highlight: true },
-      { l: 'Interés', v: `${g('e-tasa')}% ${g('e-periodo') || 'mensual'}` },
-      { l: 'Plazo', v: plazo ? `${plazo} días` : '—' },
-      { l: 'Vencimiento', v: vencStr },
-      { l: 'Total a devolver', v: formatCurrency(total), highlight: true },
+      { l: 'DNI / Teléfono', v: `${g('e-dni')} • ${g('e-teléfono') || '—'}` },
+      { l: 'Domicilio Cliente', v: g('e-dirección') || '—', full: true },
+      { l: 'Bien en Garantía', v: `${g('e-artículo')} — ${g('e-marca')} ${g('e-modelo')}`.trim(), full: true },
+      { l: 'N° de Serie / IMEI', v: serieTxt },
+      { l: 'Estado / Tasación', v: `${g('e-estado') || '—'} (${f.valor ? formatCurrency(f.valor) : '—'})` },
+      { l: 'Accesorios', v: g('e-accesorios') || 'Sin accesorios', full: true },
+      { l: 'Entrega de Fondos', v: medioEnt },
+      { l: 'Monto Prestado', v: formatCurrency(f.monto), highlight: true },
+      { l: 'Interés Compensatorio', v: `${f.tasa}% ${f.periodo} (${formatCurrency(f.interes)})` },
+      { l: 'Punitorio por Mora', v: f.punitorio > 0 ? `${f.punitorio}% mensual` : 'Tasa activa BNA' },
+      { l: 'Plazo / Vencimiento', v: `${f.plazo} días — ${f.vencStr}` },
+      { l: 'Total a Devolver', v: formatCurrency(f.total), highlight: true },
     ];
 
     renderPreview('empeño-preview-content', items);
@@ -810,9 +959,91 @@ function applyLogoToUI(base64) {
 }
 
 // ──────────────────────────────────────────────
+// LENDER SETTINGS (DATOS LEGALES DEL PRESTAMISTA)
+// ──────────────────────────────────────────────
+const DEFAULT_LENDER = {
+  razon: 'Genesis Informatica',
+  titular: 'Tobias Ezequiel Obregón',
+  cuit: '20-43534626-0',
+  domicilio: '',
+  telefono: '',
+  email: '',
+};
+
+function getLenderConfig() {
+  try {
+    const raw = localStorage.getItem('genesis_lender');
+    if (raw) {
+      return { ...DEFAULT_LENDER, ...JSON.parse(raw) };
+    }
+  } catch (_) {}
+  return { ...DEFAULT_LENDER };
+}
+
+function updateLenderBanner() {
+  const banner = document.getElementById('lender-missing-banner');
+  if (!banner) return;
+  const cfg = getLenderConfig();
+  banner.style.display = cfg.domicilio && cfg.domicilio.trim().length >= 5 ? 'none' : 'flex';
+}
+
+async function loadLenderSettings() {
+  updateLenderBanner();
+  if (!supabaseClient) return;
+  try {
+    const { data } = await supabaseClient
+      .from('configuracion')
+      .select('valor')
+      .eq('clave', 'genesis_lender')
+      .single();
+    if (data && data.valor) {
+      const parsed = JSON.parse(data.valor);
+      localStorage.setItem('genesis_lender', JSON.stringify({ ...DEFAULT_LENDER, ...parsed }));
+      updateLenderBanner();
+    }
+  } catch (_) {}
+}
+
+async function saveLenderSettings() {
+  const cfg = {
+    razon: g('cfg-razon') || DEFAULT_LENDER.razon,
+    titular: g('cfg-titular') || DEFAULT_LENDER.titular,
+    cuit: g('cfg-cuit') || DEFAULT_LENDER.cuit,
+    domicilio: g('cfg-domicilio'),
+    telefono: g('cfg-tel'),
+    email: g('cfg-email'),
+  };
+  if (!cfg.domicilio || cfg.domicilio.length < 5) {
+    shakeField('cfg-domicilio');
+    showToast('Ingresá calle y altura del domicilio comercial', 'error');
+    return;
+  }
+  localStorage.setItem('genesis_lender', JSON.stringify(cfg));
+  updateLenderBanner();
+  if (supabaseClient) {
+    try {
+      await supabaseClient
+        .from('configuracion')
+        .upsert({ clave: 'genesis_lender', valor: JSON.stringify(cfg) }, { onConflict: 'clave' });
+    } catch (e) {
+      console.warn('No se pudo sincronizar genesis_lender en Supabase (guardado local):', e);
+    }
+  }
+  showToast('Datos del prestamista guardados ✓', 'success');
+}
+
+// ──────────────────────────────────────────────
 // SETTINGS MODAL
 // ──────────────────────────────────────────────
 function openSettings() {
+  const cfg = getLenderConfig();
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+  setVal('cfg-razon', cfg.razon);
+  setVal('cfg-titular', cfg.titular);
+  setVal('cfg-cuit', cfg.cuit);
+  setVal('cfg-tel', cfg.telefono);
+  setVal('cfg-domicilio', cfg.domicilio);
+  setVal('cfg-email', cfg.email);
   renderDashboardFromCache();
   document.getElementById('modal-settings').style.display = 'flex';
   refreshDashboardData();
@@ -857,212 +1088,334 @@ function generatePDF(type, copyType) {
   if (type === 'servicios') generateServiciosPDF(copyType);
 }
 
-function createEmpeñoDoc(isCliente) {
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
+function renderEmpeñoCopy(doc, isCliente) {
+  const lender = getLenderConfig();
+  const f = calcEmpeñoFinanciero();
 
-  const num    = padNum(App.empeño.contractNum, 4);
-  const nombre = `${g('e-nombre')} ${g('e-apellido')}`;
-  const dni    = g('e-dni');
-  const tel    = g('e-teléfono');
-  const dir    = g('e-dirección');
-  const fecha  = g('e-fecha');
-  const art    = g('e-artículo');
-  const marca  = g('e-marca');
-  const modelo = g('e-modelo');
-  const color  = g('e-color');
-  const estado = g('e-estado');
-  const valor  = parseFloat(g('e-valor')) || 0;
-  const monto  = parseFloat(g('e-monto')) || 0;
-  const tasa   = parseFloat(g('e-tasa')) || 0;
-  const periodo = g('e-periodo') || 'mensual';
-  const plazo  = parseInt(g('e-plazo')) || 0;
-  const obs    = g('e-obs');
-  const interés = monto * (tasa / 100);
-  const total  = monto + interés;
+  const num     = padNum(App.empeño.contractNum, 4);
+  const nombre  = `${g('e-nombre')} ${g('e-apellido')}`.trim();
+  const dni     = g('e-dni');
+  const tel     = g('e-teléfono');
+  const email   = g('e-email');
+  const dir     = g('e-dirección');
+  const fecha   = g('e-fecha');
 
-  let vencStr = '—';
-  if (plazo > 0 && fecha) {
-    const base = new Date(fecha + 'T12:00:00');
-    base.setDate(base.getDate() + plazo);
-    vencStr = formatDate(base.toISOString().split('T')[0]);
-  }
+  const art        = g('e-artículo');
+  const marca      = g('e-marca');
+  const modelo     = g('e-modelo');
+  const sinSerie   = document.getElementById('e-sin-serie')?.checked;
+  const serie      = sinSerie ? 'NO POSEE / ILEGIBLE (verificado por ambas partes; individualizado por señas particulares y registro visual)' : g('e-serie');
+  const color      = g('e-color');
+  const accesorios = g('e-accesorios') || 'Sin accesorios adicionales';
+  const estado     = g('e-estado');
+  const fallas     = g('e-fallas');
+  const chkDni     = document.getElementById('e-chk-dni')?.checked;
+  const chkFotos   = document.getElementById('e-chk-fotos')?.checked;
+  const chkBloq    = document.getElementById('e-chk-bloqueos')?.checked;
 
+  const medioEntrega = g('e-medio-entrega') || 'efectivo';
+  const comprobante  = g('e-comprobante');
+  const medioPago    = g('e-medio-pago') || 'Efectivo en el domicilio del prestamista o transferencia bancaria';
+  const obs          = g('e-obs');
+
+  const firmaPapel = document.getElementById('e-firma-papel')?.checked !== false;
   let sigData = null;
-  if (App.empeño.pad && !App.empeño.pad.isEmpty()) {
+  if (!firmaPapel && App.empeño.pad && !App.empeño.pad.isEmpty()) {
     sigData = App.empeño.pad.toDataURL('image/png');
   }
 
-  const PW = 210, PH = 297, M = 18, CW = PW - M * 2;
+  const PW = 210, PH = 297, M = 16, CW = PW - M * 2;
   let y = M;
 
-  const GOLDEN = [212, 175, 55];
+  const GOLDEN = [184, 144, 38];
   const DARK   = [20, 20, 35];
-  const GRAY   = [90, 90, 110];
-  const LGRAY  = [180, 180, 195];
+  const GRAY   = [85, 85, 105];
+  const LGRAY  = [185, 185, 200];
 
-  function checkPage(needed = 20) {
-    if (y + needed > PH - 20) { doc.addPage(); y = M; addFooter(); }
-  }
+  const copyTag = isCliente ? 'ORIGINAL — CLIENTE' : 'COPIA — PRESTAMISTA';
+
   function line(x1, y1, x2, y2, color, w) {
     doc.setDrawColor(...(color || LGRAY));
-    doc.setLineWidth(w || 0.3);
+    doc.setLineWidth(w || 0.25);
     doc.line(x1, y1, x2, y2);
   }
   function addFooter() {
-    doc.setFontSize(8); doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...LGRAY);
-    doc.text(`Contrato de Empeño N° ${num} — Genesis Informatica — Corrientes Capital, Argentina`, PW / 2, PH - 8, { align: 'center' });
-    line(M, PH - 12, PW - M, PH - 12);
+    line(M, PH - 13, PW - M, PH - 13, LGRAY, 0.25);
+    doc.setFontSize(7.5); doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...GRAY);
+    doc.text(
+      `Contrato de Mutuo con Garantía Prendaria N° ${num} (${copyTag}) — ${lender.razon} — Corrientes Capital`,
+      PW / 2, PH - 8.5, { align: 'center' }
+    );
+  }
+  function checkPage(needed = 20) {
+    if (y + needed > PH - 18) {
+      doc.addPage();
+      y = M;
+      addFooter();
+    }
   }
 
-  // ─── HEADER ───
-  if (App.logo) { try { doc.addImage(App.logo, 'PNG', M, y, 36, 18, '', 'FAST'); } catch(e) {} }
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(...GOLDEN);
-  doc.text('Genesis Informatica', PW - M, y + 6, { align: 'right' });
-  doc.setFontSize(8.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(...GRAY);
-  doc.text('Tobias Ezequiel Obregón', PW - M, y + 11, { align: 'right' });
-  doc.text('CUIT: 20-43534626-0', PW - M, y + 15.5, { align: 'right' });
-  doc.text('Corrientes Capital, Argentina', PW - M, y + 20, { align: 'right' });
-  y += 26;
-  doc.setFillColor(...GOLDEN); doc.rect(M, y, CW, 0.8, 'F'); y += 5;
-
-  const badgeColor = isCliente ? [34, 197, 94] : [59, 130, 246];
-  const badgeText  = isCliente ? 'ORIGINAL' : 'COPIA';
-  doc.setFillColor(...badgeColor); doc.roundedRect(M, y, 58, 8, 2, 2, 'F');
-  doc.setTextColor(255, 255, 255); doc.setFontSize(8); doc.setFont('helvetica', 'bold');
-  doc.text(badgeText, M + 29, y + 5.3, { align: 'center' });
-  doc.setTextColor(...GRAY); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
-  doc.text(`N° ${num}`, PW - M, y + 5.3, { align: 'right' });
-  y += 14;
-
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(...DARK);
-  doc.text(`CONTRATO DE EMPEÑO N° ${num}`, PW / 2, y, { align: 'center' });
-  y += 8; line(M, y, PW - M, y); y += 6;
-
-  // ─── INTRO ───
-  doc.setFontSize(10); doc.setFont('helvetica', 'normal'); doc.setTextColor(...DARK);
-  const intro = `En la ciudad de Corrientes Capital, Provincia de Corrientes, República Argentina, el día ${formatDate(fecha)}, entre:`;
-  const introLines = doc.splitTextToSize(intro, CW);
-  doc.text(introLines, M, y); y += introLines.length * 5 + 3;
-
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...GOLDEN);
-  doc.text('PRESTAMISTA:', M, y);
-  doc.setFont('helvetica', 'normal'); doc.setTextColor(...DARK);
-  const prestLines = doc.splitTextToSize(
-    `Genesis Informatica, representada por Tobias Ezequiel Obregón, CUIT N° 20-43534626-0, con domicilio en Corrientes Capital, Argentina; en adelante "EL PRESTAMISTA";`,
-    CW - 4
-  );
-  y += 5; doc.text(prestLines, M + 4, y); y += prestLines.length * 5 + 4;
-
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...GOLDEN);
-  doc.text('DEUDOR / EMPEÑANTE:', M, y);
-  doc.setFont('helvetica', 'normal'); doc.setTextColor(...DARK);
-  let clientDesc = `${nombre}, DNI N° ${dni}`;
-  if (dir) clientDesc += `, domiciliado/a en ${dir}`;
-  if (tel) clientDesc += `, teléfono: ${tel}`;
-  clientDesc += `; en adelante "EL CLIENTE";`;
-  const clientLines = doc.splitTextToSize(clientDesc, CW - 4);
-  y += 5; doc.text(clientLines, M + 4, y); y += clientLines.length * 5 + 4;
-
-  const acuLines = doc.splitTextToSize(`Se conviene el presente CONTRATO DE EMPEÑO sujeto a las siguientes cláusulas:`, CW);
-  doc.text(acuLines, M, y); y += acuLines.length * 5 + 5;
-
-  // ─── CLAUSES ───
-  function addClause(number, title, content) {
-    checkPage(30);
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...GOLDEN);
-    doc.text(`CLÁUSULA ${number} — ${title}`, M, y); y += 5;
-    doc.setFont('helvetica', 'normal'); doc.setTextColor(...DARK);
-    const lines = doc.splitTextToSize(content, CW - 2);
-    doc.text(lines, M + 2, y); y += lines.length * 5 + 4;
-    line(M, y, PW - M, y, LGRAY, 0.2); y += 6;
-  }
-
-  addClause('PRIMERA', 'OBJETO DEL EMPEÑO',
-    `EL CLIENTE entrega en empeño al PRESTAMISTA el siguiente artículo:\n\n` +
-    `${art}` +
-    (marca || modelo ? `\nMarca/Modelo: ${[marca, modelo].filter(Boolean).join(' / ')}` : '') +
-    (color ? `\nColor/Características: ${color}` : '') +
-    `\nEstado: ${estado}\nValor estimado: ${formatCurrency(valor)}`
-  );
-
-  addClause('SEGUNDA', 'CONDICIONES DEL PRÉSTAMO',
-    `EL PRESTAMISTA entrega en préstamo la suma de PESOS ${numberToWords(monto)} (${formatCurrency(monto)}). ` +
-    `Se acuerda una tasa de interés del ${tasa}% ${periodo}. ` +
-    `Plazo acordado: ${plazo} días. Fecha de vencimiento: ${vencStr}. ` +
-    `Total a devolver: PESOS ${numberToWords(total)} (${formatCurrency(total)}).`
-  );
-
-  addClause('TERCERA', 'RESCATE DEL ARTÍCULO',
-    `EL CLIENTE podrá rescatar el artículo empeñado abonando la totalidad del capital más los intereses antes del vencimiento. ` +
-    `Vencido el plazo sin que EL CLIENTE haya efectuado el rescate, EL PRESTAMISTA queda facultado para disponer libremente del artículo en empeño.`
-  );
-
-  addClause('CUARTA', 'RESPONSABILIDAD Y CUSTODIA',
-    `EL PRESTAMISTA se compromete a custodiar el artículo con la debida diligencia durante la vigencia del contrato. ` +
-    `EL CLIENTE declara ser el legítimo propietario del artículo entregado en empeño y que el mismo no posee gravámenes ni restricciones legales.`
-  );
-
-  addClause('QUINTA', 'JURISDICCIÓN Y CONDICIONES ADICIONALES',
-    `En caso de discrepancias, las partes se someten a la jurisdicción de los Tribunales Ordinarios de Corrientes Capital, Argentina.` +
-    (obs ? `\n\nOBSERVACIONES: ${obs}` : '')
-  );
-
-  // ─── CONFORMIDAD ───
-  checkPage(15);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...DARK);
-  const conformLines = doc.splitTextToSize(
-    `CONFORMIDAD: En prueba de conformidad, se firman dos (2) ejemplares en la ciudad de Corrientes Capital, el día ${formatDate(fecha)}.`,
-    CW
-  );
-  doc.text(conformLines, M, y); y += conformLines.length * 5 + 8;
-
-  // ─── SIGNATURES ───
-  checkPage(55);
-  const sigBoxW = 78;
-  const leftX   = M;
-  const rightX  = PW - M - sigBoxW;
-
-  doc.setFillColor(248, 248, 252); doc.rect(leftX, y, sigBoxW, 50, 'F');
-  doc.setDrawColor(...LGRAY); doc.setLineWidth(0.3); doc.rect(leftX, y, sigBoxW, 50);
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...GOLDEN);
-  doc.text('FIRMA DEL CLIENTE', leftX + sigBoxW / 2, y + 7, { align: 'center' });
-  line(leftX + 8, y + 32, leftX + sigBoxW - 8, y + 32, LGRAY, 0.5);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...DARK);
-  doc.text(nombre, leftX + sigBoxW / 2, y + 37, { align: 'center' });
-  doc.text(`DNI: ${dni}`, leftX + sigBoxW / 2, y + 42, { align: 'center' });
-  doc.setTextColor(...GRAY); doc.text('(Firma a mano)', leftX + sigBoxW / 2, y + 47, { align: 'center' });
-
-  doc.setFillColor(248, 248, 252); doc.rect(rightX, y, sigBoxW, 50, 'F');
-  doc.setDrawColor(...LGRAY); doc.rect(rightX, y, sigBoxW, 50);
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...GOLDEN);
-  doc.text('FIRMA DEL PRESTAMISTA', rightX + sigBoxW / 2, y + 7, { align: 'center' });
-  if (sigData) {
-    try { doc.addImage(sigData, 'PNG', rightX + 5, y + 9, sigBoxW - 10, 22, '', 'FAST'); } catch(e) {}
-  }
-  line(rightX + 8, y + 32, rightX + sigBoxW - 8, y + 32, LGRAY, 0.5);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...DARK);
-  doc.text('Tobias Ezequiel Obregón', rightX + sigBoxW / 2, y + 37, { align: 'center' });
-  doc.text('CUIT: 20-43534626-0', rightX + sigBoxW / 2, y + 42, { align: 'center' });
-  doc.text('Genesis Informatica', rightX + sigBoxW / 2, y + 47, { align: 'center' });
-
-  y += 55;
   addFooter();
 
+  // ─── HEADER ───
+  if (App.logo) { try { doc.addImage(App.logo, 'PNG', M, y, 34, 17, '', 'FAST'); } catch(e) {} }
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12.5); doc.setTextColor(...GOLDEN);
+  doc.text(lender.razon, PW - M, y + 5, { align: 'right' });
+  doc.setFontSize(8); doc.setFont('helvetica', 'normal'); doc.setTextColor(...GRAY);
+  doc.text(`${lender.titular} — CUIT: ${lender.cuit}`, PW - M, y + 9.5, { align: 'right' });
+  const lenderAddrHeader = lender.domicilio
+    ? `${lender.domicilio}, Corrientes Capital`
+    : 'Corrientes Capital, Provincia de Corrientes, Argentina';
+  doc.text(lenderAddrHeader, PW - M, y + 13.5, { align: 'right' });
+  const lenderContact = [lender.telefono ? `Tel: ${lender.telefono}` : '', lender.email || ''].filter(Boolean).join(' | ');
+  if (lenderContact) {
+    doc.text(lenderContact, PW - M, y + 17.5, { align: 'right' });
+  }
+  y += 22;
+  doc.setFillColor(...GOLDEN); doc.rect(M, y, CW, 0.7, 'F'); y += 4.5;
+
+  const badgeColor = isCliente ? [22, 163, 74] : [37, 99, 235];
+  doc.setFillColor(...badgeColor); doc.roundedRect(M, y, 66, 7.5, 1.8, 1.8, 'F');
+  doc.setTextColor(255, 255, 255); doc.setFontSize(7.5); doc.setFont('helvetica', 'bold');
+  doc.text(copyTag, M + 33, y + 5, { align: 'center' });
+  doc.setTextColor(...DARK); doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5);
+  doc.text(`CONTRATO N° ${num}`, PW - M, y + 5, { align: 'right' });
+  y += 12;
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(13.5); doc.setTextColor(...DARK);
+  doc.text(`CONTRATO DE MUTUO CON GARANTÍA PRENDARIA N° ${num}`, PW / 2, y, { align: 'center' });
+  y += 4.8;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.2); doc.setTextColor(...GRAY);
+  doc.text('(Prenda con Desplazamiento — Arts. 1525 a 1532 y 2219 a 2237 del Código Civil y Comercial de la Nación)', PW / 2, y, { align: 'center' });
+  y += 4; line(M, y, PW - M, y); y += 5;
+
+  // ─── INTRO & PARTES ───
+  doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.setTextColor(...DARK);
+  const intro = `En la ciudad de Corrientes Capital, Provincia de Corrientes, República Argentina, a los ${formatDate(fecha)}, entre:`;
+  const introLines = doc.splitTextToSize(intro, CW);
+  doc.text(introLines, M, y); y += introLines.length * 4.3 + 2.5;
+
+  const lenderDomFull = lender.domicilio
+    ? `${lender.domicilio}, Corrientes Capital, Provincia de Corrientes`
+    : '________________________________________, Corrientes Capital, Provincia de Corrientes';
+  let prestDesc = `${lender.titular}, en representación de ${lender.razon}, CUIT N° ${lender.cuit}, con domicilio real y constituido en ${lenderDomFull}`;
+  if (lender.telefono) prestDesc += `, teléfono/WhatsApp: ${lender.telefono}`;
+  if (lender.email) prestDesc += `, correo electrónico: ${lender.email}`;
+  prestDesc += `; en adelante denominado "EL PRESTAMISTA / ACREEDOR PRENDARIO"; y`;
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(8.8); doc.setTextColor(...GOLDEN);
+  doc.text('EL PRESTAMISTA / ACREEDOR PRENDARIO:', M, y); y += 4.2;
+  doc.setFont('helvetica', 'normal'); doc.setTextColor(...DARK);
+  const prestLines = doc.splitTextToSize(prestDesc, CW - 3);
+  doc.text(prestLines, M + 3, y); y += prestLines.length * 4.2 + 2.8;
+
+  let clientDesc = `${nombre}, DNI N° ${dni}, con domicilio real y constituido en ${dir}`;
+  if (tel) clientDesc += `, teléfono/WhatsApp: ${tel}`;
+  if (email) clientDesc += `, correo electrónico: ${email}`;
+  clientDesc += `; en adelante denominado/a "EL CLIENTE / DEUDOR PRENDARIO".`;
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(8.8); doc.setTextColor(...GOLDEN);
+  doc.text('EL CLIENTE / DEUDOR PRENDARIO:', M, y); y += 4.2;
+  doc.setFont('helvetica', 'normal'); doc.setTextColor(...DARK);
+  const clientLines = doc.splitTextToSize(clientDesc, CW - 3);
+  doc.text(clientLines, M + 3, y); y += clientLines.length * 4.2 + 2.8;
+
+  doc.setFont('helvetica', 'italic'); doc.setFontSize(8.8); doc.setTextColor(...GRAY);
+  const acuLines = doc.splitTextToSize('Ambas partes, mayores de edad y hábiles para contratar, convienen celebrar el presente contrato sujeto a las siguientes cláusulas y condiciones:', CW);
+  doc.text(acuLines, M, y); y += acuLines.length * 4.2 + 4;
+
+  // ─── CLAUSES HELPER (exact height check prevents footer overlap) ───
+  function addClause(number, title, content) {
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.7);
+    const lines = doc.splitTextToSize(content, CW - 2);
+    const needed = 4.8 + lines.length * 4.15 + 6.5;
+    checkPage(needed);
+
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(8.9); doc.setTextColor(...GOLDEN);
+    doc.text(`CLÁUSULA ${number} — ${title}`, M, y); y += 4.6;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.7); doc.setTextColor(...DARK);
+    doc.text(lines, M + 2, y); y += lines.length * 4.15 + 2.8;
+    line(M, y, PW - M, y, LGRAY, 0.2); y += 4.2;
+  }
+
+  // CLÁUSULA PRIMERA
+  const entregaTxt = medioEntrega === 'transferencia'
+    ? `mediante transferencia bancaria (Referencia / CBU-Alias / Comprobante: ${comprobante}), cuyo comprobante integra el presente contrato y acredita fehacientemente la recepción de los fondos.`
+    : `en dinero en efectivo en este mismo acto, sirviendo el presente instrumento de suficiente recibo y carta de recepción de los fondos.`;
+
+  addClause('PRIMERA', 'OBJETO DEL PRÉSTAMO (MUTUO) Y RECEPCIÓN DE FONDOS',
+    `EL PRESTAMISTA entrega a EL CLIENTE, en concepto de préstamo de dinero (contrato de mutuo, Arts. 1525 y ss. CCyCN), la suma de PESOS ${numberToWords(f.monto)} (${formatCurrency(f.monto)}), ${entregaTxt}`
+  );
+
+  // CLÁUSULA SEGUNDA
+  const punitorioTxt = f.punitorio > 0
+    ? `En caso de mora, el saldo impago devengará un interés punitorio adicional del ${f.punitorio}% mensual sobre el capital vencido hasta su efectivo pago, sujeto a las pautas de razonabilidad del Art. 771 CCyCN.`
+    : `En caso de mora, el saldo impago devengará intereses moratorios equivalentes a la tasa activa cartera general nominal anual vencida del Banco de la Nación Argentina hasta su efectiva cancelación.`;
+
+  addClause('SEGUNDA', 'PLAZO, INTERESES, MORA Y MEDIO DE PAGO',
+    `EL CLIENTE se obliga a restituir el capital prestado más los intereses convenidos en un plazo único de ${f.plazo} días corridos, operando el vencimiento el día ${f.vencStr}.\n` +
+    `• Interés compensatorio acordado: ${f.tasa}% ${f.periodo} (equivalente a ${formatCurrency(f.interes)} por el plazo pactado).\n` +
+    `• Total a devolver al vencimiento: PESOS ${numberToWords(f.total)} (${formatCurrency(f.total)}).\n` +
+    `• Medio de devolución acordado: ${medioPago}.\n` +
+    `• Mora automática (Art. 886 CCyCN): La mora se producirá de pleno derecho por el mero vencimiento del plazo pactado sin necesidad de interpelación judicial o extrajudicial previa. ${punitorioTxt} Cualquier prórroga o renovación solo tendrá validez si consta por escrito firmado por ambas partes.`
+  );
+
+  // CLÁUSULA TERCERA
+  const verificaciones = [];
+  if (chkDni) verificaciones.push('exhibición de DNI físico original del cliente');
+  if (chkFotos) verificaciones.push('toma de fotografías/video del bien y su funcionamiento al ingreso');
+  if (chkBloq) verificaciones.push('verificación de ausencia de bloqueos de cuenta/PIN/iCloud/IMEI');
+  const verifTxt = verificaciones.length > 0
+    ? `\n• Constancias al ingreso: Las partes dejan constancia de haberse efectuado ${verificaciones.join('; ')}, formando dicho registro respaldo probatorio integrante de este contrato.`
+    : '';
+
+  addClause('TERCERA', 'GARANTÍA PRENDARIA E INDIVIDUALIZACIÓN DEL BIEN (Art. 2222 CCyCN)',
+    `En garantía del cumplimiento íntegro del capital, intereses y eventuales gastos, EL CLIENTE constituye derecho real de prenda con desplazamiento (Arts. 2219 a 2237 CCyCN) y entrega físicamente en este acto a EL PRESTAMISTA el siguiente bien mueble:\n` +
+    `• Artículo: ${art}\n` +
+    `• Marca y Modelo: ${marca} — ${modelo}\n` +
+    `• Número de Serie / IMEI: ${serie}\n` +
+    `• Color y señas particulares: ${color}\n` +
+    `• Accesorios incluidos (lista cerrada): ${accesorios}\n` +
+    `• Estado estético y funcional al ingreso: ${estado}` +
+    (fallas ? `\n• Fallas preexistentes / observaciones técnicas: ${fallas}` : '\n• Fallas preexistentes: Ninguna declarada al momento de la inspección inicial.') +
+    `\n• Valor estimado de tasación acordado por las partes: PESOS ${numberToWords(f.valor)} (${formatCurrency(f.valor)}).` +
+    verifTxt
+  );
+
+  // CLÁUSULA CUARTA
+  addClause('CUARTA', 'DECLARACIÓN JURADA DE PROPIEDAD, ORIGEN LÍCITO Y REGISTRO DE PROCEDENCIA',
+    `EL CLIENTE declara bajo juramento (Declaración Jurada) ser el único y legítimo propietario del bien entregado en garantía, asegurando que fue adquirido de forma lícita, que no registra denuncias de robo, hurto, extravío ni bloqueo de IMEI o cuentas vinculadas, y que se encuentra libre de todo gravamen, embargo, prenda anterior o restricción legal.\n` +
+    `EL CLIENTE autoriza el registro de sus datos personales y de la procedencia del bien conforme a la Ordenanza Municipal N° 5516 de la Ciudad de Corrientes, asumiendo exclusiva responsabilidad civil y penal (Art. 277 del Código Penal y normas concordantes) frente a reclamos de terceros o autoridades policiales/judiciales, obligándose a mantener indemne a EL PRESTAMISTA.`
+  );
+
+  // CLÁUSULA QUINTA
+  addClause('QUINTA', 'CUSTODIA, CONSERVACIÓN Y EXCLUSIÓN POR VICIOS OCULTOS (Art. 2226 CCyCN)',
+    `EL PRESTAMISTA se obliga a custodiar y conservar el bien recibido con la debida diligencia durante la vigencia del contrato, absteniéndose de usarlo o cederlo a terceros (Art. 2226 CCyCN).\n` +
+    `Queda expresamente excluida toda responsabilidad de EL PRESTAMISTA por fallas preexistentes, desgaste natural previo, degradación de baterías, vicios ocultos del equipo o pérdida de datos/información almacenada en dispositivos electrónicos, siendo exclusiva responsabilidad de EL CLIENTE haber realizado copias de seguridad previas a la entrega.`
+  );
+
+  // CLÁUSULA SEXTA
+  addClause('SEXTA', 'RESCATE, EJECUCIÓN LEGAL POR INCUMPLIMIENTO Y RENDICIÓN DE CUENTAS (Art. 2229 CCyCN)',
+    `1. Rescate: Cancelada la totalidad del capital e intereses antes o al vencimiento, EL PRESTAMISTA restituirá el bien y sus accesorios en el mismo estado recibido, suscribiendo ambas partes la Constancia de Devolución al pie del presente.\n` +
+    `2. Incumplimiento y procedimiento acordado (Art. 2229 incs. a y b CCyCN): Vencido el plazo sin cancelación total, EL PRESTAMISTA intimará fehacientemente a EL CLIENTE por un plazo de cinco (5) días hábiles al domicilio constituido y/o al WhatsApp/correo electrónico declarado para regularizar la deuda. Persistiendo la mora, y respetando la prohibición legal de apropiación automática arbitraria, las partes convienen expresamente al constituir esta garantía que EL PRESTAMISTA podrá optar por: (a) realizar la venta privada del bien mediante procedimiento especial a valor real de mercado para bienes usados de iguales características y estado, tomando referencias verificables de plaza, o en subasta pública (Art. 2229 CCyCN); o (b) adjudicarse el bien por su valor estimado al tiempo del vencimiento determinado por tasador independiente o referencia verificable de mercado (Art. 2229 inc. a CCyCN).\n` +
+    `3. Rendición de cuentas y remanente: El producido o valor de adjudicación se imputará a cubrir capital, intereses devengados y gastos documentados de conservación y venta, obligándose EL PRESTAMISTA a rendir cuentas por escrito y poner a disposición de EL CLIENTE todo saldo remanente dentro de los cinco (5) días hábiles posteriores. Con posterioridad al vencimiento, las partes podrán libremente celebrar por escrito un acuerdo separado de dación en pago (Art. 942 CCyCN).`
+  );
+
+  // CLÁUSULA SÉPTIMA
+  addClause('SÉPTIMA', 'DOMICILIOS CONSTITUIDOS, NOTIFICACIONES ELECTRÓNICAS Y JURISDICCIÓN (Art. 75 CCyCN)',
+    `A todos los efectos legales derivados de este contrato, las partes constituyen domicilios especiales en los indicados en el encabezamiento y reconocen plena validez notificatoria y probatoria a las comunicaciones cursadas a los números de teléfono/WhatsApp y correos electrónicos declarados (Art. 75 CCyCN).\n` +
+    `Para cualquier divergencia judicial, las partes se someten a la jurisdicción de los Tribunales Ordinarios de la Primera Circunscripción Judicial de la Provincia de Corrientes (Corrientes Capital), renunciando a cualquier otro fuero o jurisdicción.` +
+    (obs ? `\n\nOBSERVACIONES ADICIONALES: ${obs}` : '')
+  );
+
+  // ─── CONFORMIDAD & FIRMAS ───
+  checkPage(68);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.8); doc.setTextColor(...DARK);
+  const conformLines = doc.splitTextToSize(
+    `CONFORMIDAD: Leído que fue el presente y en prueba de plena conformidad, se firman dos (2) ejemplares de un mismo tenor y a un solo efecto (ORIGINAL para EL CLIENTE y COPIA para EL PRESTAMISTA), en la ciudad de Corrientes Capital, el día ${formatDate(fecha)}.`,
+    CW
+  );
+  doc.text(conformLines, M, y); y += conformLines.length * 4.2 + 5;
+
+  const sigBoxW = (CW - 8) / 2;
+  const sigBoxH = 44;
+  const leftX   = M;
+  const rightX  = M + sigBoxW + 8;
+
+  // Left — Cliente
+  doc.setFillColor(248, 248, 252); doc.rect(leftX, y, sigBoxW, sigBoxH, 'F');
+  doc.setDrawColor(...LGRAY); doc.setLineWidth(0.3); doc.rect(leftX, y, sigBoxW, sigBoxH);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(...GOLDEN);
+  doc.text('FIRMA DEL CLIENTE / DEUDOR', leftX + sigBoxW / 2, y + 6, { align: 'center' });
+  line(leftX + 8, y + 25, leftX + sigBoxW - 8, y + 25, LGRAY, 0.45);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.8); doc.setTextColor(...DARK);
+  doc.text(`Aclaración: ${nombre}`, leftX + sigBoxW / 2, y + 30, { align: 'center' });
+  doc.text(`DNI N°: ${dni}`, leftX + sigBoxW / 2, y + 34.5, { align: 'center' });
+  doc.setTextColor(...GRAY); doc.setFontSize(7.2);
+  doc.text('(Firma ológrafa de puño y letra)', leftX + sigBoxW / 2, y + 39.5, { align: 'center' });
+
+  // Right — Prestamista
+  doc.setFillColor(248, 248, 252); doc.rect(rightX, y, sigBoxW, sigBoxH, 'F');
+  doc.setDrawColor(...LGRAY); doc.rect(rightX, y, sigBoxW, sigBoxH);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(...GOLDEN);
+  doc.text('FIRMA DEL PRESTAMISTA / ACREEDOR', rightX + sigBoxW / 2, y + 6, { align: 'center' });
+  if (sigData) {
+    try { doc.addImage(sigData, 'PNG', rightX + 8, y + 7.5, sigBoxW - 16, 16.5, '', 'FAST'); } catch(e) {}
+  }
+  line(rightX + 8, y + 25, rightX + sigBoxW - 8, y + 25, LGRAY, 0.45);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.8); doc.setTextColor(...DARK);
+  doc.text(`Aclaración: ${lender.titular}`, rightX + sigBoxW / 2, y + 30, { align: 'center' });
+  doc.text(`CUIT: ${lender.cuit} — ${lender.razon}`, rightX + sigBoxW / 2, y + 34.5, { align: 'center' });
+  doc.setTextColor(...GRAY); doc.setFontSize(7.2);
+  doc.text(sigData ? '(Rúbrica digital — firmar en papel para plena validez)' : '(Firma ológrafa de puño y letra)', rightX + sigBoxW / 2, y + 39.5, { align: 'center' });
+
+  y += sigBoxH + 7;
+
+  // ─── CONSTANCIA DE DEVOLUCIÓN Y CONFORMIDAD (TALÓN DE RESCATE) ───
+  checkPage(44);
+  const stubH = 38;
+  doc.setFillColor(252, 252, 247);
+  doc.rect(M, y, CW, stubH, 'F');
+  doc.setDrawColor(...GOLDEN);
+  doc.setLineWidth(0.4);
+  if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([2, 1.5], 0);
+  doc.rect(M, y, CW, stubH);
+  if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([], 0);
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(8.2); doc.setTextColor(...GOLDEN);
+  doc.text('CONSTANCIA DE DEVOLUCIÓN Y CONFORMIDAD (Completar únicamente al retirar el bien)', M + CW / 2, y + 5.5, { align: 'center' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.8); doc.setTextColor(...DARK);
+  const stubTxt = doc.splitTextToSize(
+    `En Corrientes Capital, a los _____ días del mes de ___________________ de 20____, EL CLIENTE declara haber cancelado la totalidad de la operación del Contrato N° ${num} y recibir de plena conformidad el bien detallado en la Cláusula Tercera y sus accesorios en el mismo estado en que fue entregado, sin nada más que reclamar por ningún concepto.`,
+    CW - 8
+  );
+  doc.text(stubTxt, M + 4, y + 10.5);
+
+  const stubSigY = y + 29;
+  line(M + 6, stubSigY, M + 66, stubSigY, GRAY, 0.35);
+  line(M + 74, stubSigY, M + 124, stubSigY, GRAY, 0.35);
+  line(M + 132, stubSigY, PW - M - 6, stubSigY, GRAY, 0.35);
+  doc.setFontSize(7.2); doc.setTextColor(...GRAY);
+  doc.text('Firma del Cliente', M + 36, stubSigY + 4, { align: 'center' });
+  doc.text('Aclaración y DNI', M + 99, stubSigY + 4, { align: 'center' });
+  doc.text('Firma del Prestamista', M + 132 + (PW - M - 6 - (M + 132)) / 2, stubSigY + 4, { align: 'center' });
+}
+
+function createEmpeñoDoc(isCliente) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
+  renderEmpeñoCopy(doc, isCliente);
   return doc;
 }
 
+function createEmpeñoDobleDoc() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
+  renderEmpeñoCopy(doc, true);  // ORIGINAL — CLIENTE
+  doc.addPage();
+  renderEmpeñoCopy(doc, false); // COPIA — PRESTAMISTA
+  return doc;
+}
 
+async function generateEmpeñoDoblePDF() {
+  const doc = createEmpeñoDobleDoc();
+  const num = padNum(App.empeño.contractNum, 4);
+  const apellido = g('e-apellido').replace(/\s+/g, '_') || 'SinApellido';
+  savePDF(doc, `Mutuo_Prenda_${num}_${apellido}_2_EJEMPLARES.pdf`);
+  showToast('¡PDF con 2 ejemplares descargado!', 'success');
+  await confirmContract('empeño', false);
+  showSuccess('empeño');
+}
 
 async function generateEmpeñoPDF(copyType) {
   const isCliente = copyType === 'cliente';
   const doc = createEmpeñoDoc(isCliente);
   const num = padNum(App.empeño.contractNum, 4);
   const apellido = g('e-apellido').replace(/\s+/g, '_') || 'SinApellido';
-  const label = isCliente ? 'CLIENTE' : 'NEGOCIO';
+  const label = isCliente ? 'ORIGINAL_CLIENTE' : 'COPIA_NEGOCIO';
   
-  savePDF(doc, `Empeño_${num}_${apellido}_${label}.pdf`);
+  savePDF(doc, `Mutuo_Prenda_${num}_${apellido}_${label}.pdf`);
   showToast('¡PDF descargado!', 'success');
   await confirmContract('empeño', false);
   showSuccess('empeño');
@@ -1131,6 +1484,7 @@ function createServiciosDoc(isCliente) {
   }
 
   // ─── HEADER ───
+  const lender = getLenderConfig();
   if (App.logo) {
     try { doc.addImage(App.logo, 'PNG', M, y, 36, 18, '', 'FAST'); } catch(e) {}
   }
@@ -1138,13 +1492,13 @@ function createServiciosDoc(isCliente) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(...GOLDEN);
-  doc.text('Genesis Informatica', PW - M, y + 6, { align: 'right' });
+  doc.text(lender.razon, PW - M, y + 6, { align: 'right' });
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(...GRAY);
-  doc.text('Tobias Ezequiel Obregón', PW - M, y + 11, { align: 'right' });
-  doc.text('CUIT: 20-43534626-0', PW - M, y + 15.5, { align: 'right' });
-  doc.text('Corrientes Capital, Argentina', PW - M, y + 20, { align: 'right' });
+  doc.text(lender.titular, PW - M, y + 11, { align: 'right' });
+  doc.text(`CUIT: ${lender.cuit}`, PW - M, y + 15.5, { align: 'right' });
+  doc.text(lender.domicilio ? `${lender.domicilio}, Corrientes Capital` : 'Corrientes Capital, Argentina', PW - M, y + 20, { align: 'right' });
 
   y += 26;
   doc.setFillColor(...GOLDEN);
@@ -1194,8 +1548,9 @@ function createServiciosDoc(isCliente) {
   doc.text('PRESTADOR DE SERVICIOS:', M, y);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(...DARK);
+  const srvLenderAddr = lender.domicilio ? `${lender.domicilio}, Corrientes Capital, Argentina` : 'Corrientes Capital, Argentina';
   const prestLines = doc.splitTextToSize(
-    `Genesis Informatica, representada por Tobias Ezequiel Obregón, CUIT N° 20-43534626-0, con domicilio en Corrientes Capital, Argentina; en adelante denominado "EL PRESTADOR";`,
+    `${lender.razon}, representada por ${lender.titular}, CUIT N° ${lender.cuit}, con domicilio en ${srvLenderAddr}${lender.telefono ? `, teléfono: ${lender.telefono}` : ''}; en adelante denominado "EL PRESTADOR";`,
     CW - 4
   );
   y += 5;
@@ -1434,14 +1789,16 @@ async function confirmContract(type, showToasts = true) {
         const docN = createEmpeñoDoc(false);
         const nombre = `${g('e-nombre')} ${g('e-apellido')}`;
         const art = g('e-artículo');
+        const sinSerie = document.getElementById('e-sin-serie')?.checked;
+        const serieStr = sinSerie ? 'S/N: No posee' : (g('e-serie') ? `S/N: ${g('e-serie')}` : '');
         const num = padNum(state.contractNum, 4);
         contractData = {
           tipo: 'empeño',
           num_contrato: `N° ${num}`,
           cliente_nombre: nombre.trim(),
-          cliente_dni: g('e-dni'),
+          cliente_dni: g('e-dni').replace(/\D/g, '') || g('e-dni'),
           cliente_telefono: g('e-teléfono'),
-          descripcion: `${art} ${g('e-marca')} ${g('e-modelo')}`.trim(),
+          descripcion: [art, g('e-marca'), g('e-modelo'), serieStr].filter(Boolean).join(' | ').substring(0, 180),
           monto_precio: parseFloat(g('e-monto')) || 0,
           pdf_base64: docC.output('datauristring'),
           pdf_base64_copia: docN.output('datauristring')
@@ -1468,6 +1825,7 @@ async function confirmContract(type, showToasts = true) {
       if (saved) {
         saveNum(type, state.contractNum);
         state.numSaved = true;
+        setFormLocked(type, true);
         App.cache.history = null;
         if (App.cache.counts[type] !== null) {
           App.cache.counts[type] += 1;
@@ -1643,15 +2001,20 @@ async function shareWhatsApp(type) {
     tel = document.getElementById('e-teléfono').value.trim();
     const nombre = document.getElementById('e-nombre').value.trim() || 'Cliente';
     const num = document.getElementById('empeño-num-tag').innerText;
-    const monto = document.getElementById('e-monto').value;
-    const articulo = document.getElementById('e-artículo').value;
-    const total = document.getElementById('e-total-display').innerText;
+    const f = calcEmpeñoFinanciero();
+    const articulo = [g('e-artículo'), g('e-marca'), g('e-modelo')].filter(Boolean).join(' ');
+    const sinSerie = document.getElementById('e-sin-serie')?.checked;
+    const serie = sinSerie ? 'No posee / ilegible' : (g('e-serie') || '—');
+    const lender = getLenderConfig();
     
-    msg = `Hola ${nombre}, te adjuntamos el resumen de tu *Contrato de Empeño ${num}*.\n\n`
-        + `*Artículo:* ${articulo}\n`
-        + `*Monto prestado:* ${formatCurrency(monto)}\n`
-        + `*Total a devolver:* ${total}\n\n`
-        + `¡Gracias por confiar en Genesis Informatica!`;
+    msg = `Hola ${nombre}, te enviamos el resumen de tu *Contrato de Mutuo con Garantía Prendaria ${num}*:\n\n`
+        + `*Bien en garantía:* ${articulo}\n`
+        + `*N° de Serie / IMEI:* ${serie}\n`
+        + `*Capital prestado:* ${formatCurrency(f.monto)}\n`
+        + `*Vencimiento:* ${f.vencStr}\n`
+        + `*Total a devolver:* ${formatCurrency(f.total)}\n\n`
+        + `Recordá conservar tu ejemplar firmado en papel para presentar al momento del rescate.\n`
+        + `${lender.razon} — Corrientes Capital`;
   } else if (type === 'servicios') {
     tel = document.getElementById('s-teléfono').value.trim();
     const nombre = document.getElementById('s-nombre').value.trim() || 'Cliente';
@@ -1721,9 +2084,9 @@ function renderHistoryRows(tbody, data) {
         <td style="padding:12px 10px; vertical-align:middle; text-align:center;">
           <select onchange="updateContractState('${c.id}', this)" style="padding:6px 10px; font-size:12px; border-radius:12px; font-weight:600; border:none; background:${getStateColor(estado)}; color:#fff; cursor:pointer; outline:none; text-align:center; appearance:none; -webkit-appearance:none; width:auto;">
             <option value="pendiente" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${estado === 'pendiente' ? 'selected' : ''}>Pendiente</option>
-            <option value="pagado" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${estado === 'pagado' ? 'selected' : ''}>Pagado</option>
+            <option value="pagado" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${estado === 'pagado' ? 'selected' : ''}>Rescatado / Pagado</option>
             <option value="vencido" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${estado === 'vencido' ? 'selected' : ''}>Vencido</option>
-            <option value="cancelado" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${estado === 'cancelado' ? 'selected' : ''}>Cancelado</option>
+            <option value="cancelado" style="background:var(--c-surf); color:var(--c-text); font-weight:normal;" ${estado === 'cancelado' ? 'selected' : ''}>Anulado</option>
           </select>
         </td>
         <td style="padding:12px 10px; vertical-align:middle; text-align:center;">

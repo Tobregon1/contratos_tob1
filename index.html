@@ -106,13 +106,13 @@
                 <span class="badge-num" id="badge-empeño">#001</span>
               </div>
             </div>
-            <h2 class="ccard-title">Empeño / Préstamo</h2>
-            <p class="ccard-desc">Contratos de empeño con artículo en garantía, monto, intereses y vencimiento.</p>
+            <h2 class="ccard-title">Mutuo con Prenda / Empeño</h2>
+            <p class="ccard-desc">Contrato de préstamo con garantía prendaria ajustado al CCyCN y Ord. 5516 de Corrientes.</p>
             <ul class="ccard-list">
-              <li>Datos del cliente y artículo</li>
-              <li>Monto, tasa e intereses</li>
-              <li>Fecha de rescate y condiciones</li>
-              <li>2 copias PDF (cliente + negocio)</li>
+              <li>Datos completos, domicilio y verificación DNI</li>
+              <li>N° de serie/IMEI, accesorios y fallas previas</li>
+              <li>Cláusulas Art. 2229 CCyCN y Ord. 5516</li>
+              <li>PDF doble ejemplar + talón de devolución</li>
             </ul>
             <div class="ccard-action">
               <span>Nuevo Contrato</span>
@@ -215,35 +215,51 @@
         <div class="form-topbar">
           <button class="back-btn" onclick="navigate('home')">← Inicio</button>
           <div class="form-title-wrap">
-            <h2 class="form-title">Contrato de Empeño</h2>
+            <h2 class="form-title">Mutuo con Garantía Prendaria</h2>
             <span class="form-num-tag empeño-tag" id="empeño-num-tag">#001</span>
           </div>
           <div style="width:90px"></div>
         </div>
 
+        <div class="legal-banner legal-banner-warn" id="lender-missing-banner" style="display:none;">
+          <span>⚠️</span>
+          <div style="flex:1;">
+            <strong>Falta tu domicilio comercial (calle y altura):</strong> Para validez legal en Corrientes Capital, configurá tu dirección real y teléfono antes de emitir contratos.
+          </div>
+          <button type="button" class="btn-outline" style="padding:6px 12px; font-size:12px; white-space:nowrap;" onclick="openSettings()">⚙️ Configurar</button>
+        </div>
+
+        <div class="legal-banner legal-banner-info" id="empeño-locked-banner" style="display:none;">
+          <span>🔒</span>
+          <div style="flex:1;">
+            <strong>Contrato emitido y bloqueado:</strong> Para mantener integridad legal, los datos no pueden modificarse. Si hubo un error, anulalo en Historial y creá uno nuevo.
+          </div>
+        </div>
+
         <div class="prog-bar-wrap">
           <div class="prog-step active" id="prog-e-1"><div class="prog-circ">1</div><div class="prog-lbl">Cliente</div></div>
           <div class="prog-line" id="pline-e-1"></div>
-          <div class="prog-step" id="prog-e-2"><div class="prog-circ">2</div><div class="prog-lbl">Artículo</div></div>
+          <div class="prog-step" id="prog-e-2"><div class="prog-circ">2</div><div class="prog-lbl">Bien / Prenda</div></div>
           <div class="prog-line" id="pline-e-2"></div>
           <div class="prog-step" id="prog-e-3"><div class="prog-circ">3</div><div class="prog-lbl">Préstamo</div></div>
           <div class="prog-line" id="pline-e-3"></div>
-          <div class="prog-step" id="prog-e-4"><div class="prog-circ">4</div><div class="prog-lbl">Firma</div></div>
+          <div class="prog-step" id="prog-e-4"><div class="prog-circ">4</div><div class="prog-lbl">Emisión</div></div>
         </div>
 
         <!-- E-Step 1: Cliente -->
         <div class="fstep active" id="estep-1">
           <div class="step-hdr">
-            <h3>👤 Datos del Cliente</h3>
-            <p>Completá los datos de identificación del cliente</p>
+            <h3>👤 Datos del Cliente (Deudor Prendario)</h3>
+            <p>Completá todos los datos identificatorios y domicilio constituido (Art. 75 CCyCN y Ord. 5516)</p>
           </div>
           <div class="fgrid">
-            <div class="fgroup"><label for="e-nombre">Nombre <span class="req">*</span></label><input type="text" id="e-nombre" placeholder="Nombre"></div>
-            <div class="fgroup"><label for="e-apellido">Apellido <span class="req">*</span></label><input type="text" id="e-apellido" placeholder="Apellido"></div>
-            <div class="fgroup"><label for="e-dni">DNI <span class="req">*</span></label><input type="text" id="e-dni" placeholder="Número de DNI"></div>
-            <div class="fgroup"><label for="e-teléfono">Teléfono</label><input type="tel" id="e-teléfono" placeholder="Ej: 3794-123456"></div>
-            <div class="fgroup span2"><label for="e-dirección">Domicilio <span class="req">*</span></label><input type="text" id="e-dirección" placeholder="Dirección completa del cliente"></div>
-            <div class="fgroup"><label for="e-fecha">Fecha del Contrato <span class="req">*</span></label><input type="date" id="e-fecha"></div>
+            <div class="fgroup"><label for="e-nombre">Nombre <span class="req">*</span></label><input type="text" id="e-nombre" placeholder="Nombre completo"></div>
+            <div class="fgroup"><label for="e-apellido">Apellido <span class="req">*</span></label><input type="text" id="e-apellido" placeholder="Apellido completo"></div>
+            <div class="fgroup"><label for="e-dni">DNI (solo números, 7 a 9 dígitos) <span class="req">*</span></label><input type="text" id="e-dni" inputmode="numeric" placeholder="Ej: 35123456"></div>
+            <div class="fgroup"><label for="e-teléfono">Teléfono / WhatsApp <span class="req">*</span></label><input type="tel" id="e-teléfono" placeholder="Ej: 3794-123456"></div>
+            <div class="fgroup"><label for="e-email">Correo Electrónico (notificaciones)</label><input type="email" id="e-email" placeholder="cliente@ejemplo.com"></div>
+            <div class="fgroup"><label for="e-fecha">Fecha del Contrato <span class="req">*</span></label><input type="date" id="e-fecha" onchange="recalcularEmpeño()"></div>
+            <div class="fgroup span2"><label for="e-dirección">Domicilio Real y Constituido (Calle, Altura, Barrio/Localidad) <span class="req">*</span></label><input type="text" id="e-dirección" placeholder="Ej: Av. 3 de Abril 1245, B° Centro, Corrientes Capital"></div>
           </div>
           <div class="step-nav">
             <button class="btn-outline" onclick="navigate('home')">Cancelar</button>
@@ -254,25 +270,42 @@
         <!-- E-Step 2: Artículo -->
         <div class="fstep" id="estep-2">
           <div class="step-hdr">
-            <h3>📦 Artículo en Empeño</h3>
-            <p>Describí el artículo que se entrega como garantía</p>
+            <h3>📦 Bien Entregado en Garantía (Art. 2222 CCyCN)</h3>
+            <p>Individualizá el bien con exactitud para cumplir con el principio de especialidad y Ord. 5516</p>
           </div>
           <div class="fgrid">
-            <div class="fgroup span2"><label for="e-artículo">Descripción del Artículo <span class="req">*</span></label><textarea id="e-artículo" rows="3" placeholder="Descripción detallada del artículo (tipo, características, etc.)"></textarea></div>
-            <div class="fgroup"><label for="e-marca">Marca</label><input type="text" id="e-marca" placeholder="Ej: Samsung, HP, Apple..."></div>
-            <div class="fgroup"><label for="e-modelo">Modelo / N° de Serie</label><input type="text" id="e-modelo" placeholder="Modelo o número de serie"></div>
-            <div class="fgroup"><label for="e-color">Color / Características</label><input type="text" id="e-color" placeholder="Color u otras características visibles"></div>
-            <div class="fgroup"><label for="e-estado">Estado <span class="req">*</span></label>
+            <div class="fgroup span2"><label for="e-artículo">Artículo / Tipo de Bien <span class="req">*</span></label><input type="text" id="e-artículo" placeholder="Ej: Consola PlayStation 5, Notebook Lenovo IdeaPad, iPhone 13 128GB"></div>
+            <div class="fgroup"><label for="e-marca">Marca <span class="req">*</span></label><input type="text" id="e-marca" placeholder="Ej: Sony, Apple, Samsung, HP..."></div>
+            <div class="fgroup"><label for="e-modelo">Modelo exacto <span class="req">*</span></label><input type="text" id="e-modelo" placeholder="Ej: CFI-1215A, A2482, S23 Ultra"></div>
+            <div class="fgroup span2">
+              <div class="label-row">
+                <label for="e-serie">Número de Serie / IMEI <span class="req" id="e-serie-req">*</span></label>
+                <label class="inline-check"><input type="checkbox" id="e-sin-serie" onchange="toggleSinSerie()"> No posee / ilegible</label>
+              </div>
+              <input type="text" id="e-serie" placeholder="Ej: S/N F33201... o IMEI 354829... (obligatorio salvo marca explícita)">
+            </div>
+            <div class="fgroup span2"><label for="e-color">Color y Señas Particulares <span class="req">*</span></label><input type="text" id="e-color" placeholder="Ej: Blanco, rayón leve en tapa superior derecha, sticker en base"></div>
+            <div class="fgroup span2"><label for="e-accesorios">Accesorios Incluidos (lista cerrada) <span class="req">*</span></label><textarea id="e-accesorios" rows="2" placeholder="Ej: 1 cable de poder, 1 cable HDMI, 1 joystick DualSense S/N..., sin caja (escribí 'Sin accesorios' si no trae)"></textarea></div>
+            <div class="fgroup"><label for="e-estado">Estado General al Ingreso <span class="req">*</span></label>
               <select id="e-estado">
                 <option value="">Seleccionar...</option>
-                <option value="Excelente">Excelente</option>
-                <option value="Muy bueno">Muy bueno</option>
-                <option value="Bueno">Bueno</option>
-                <option value="Regular">Regular</option>
-                <option value="Con desperfectos">Con desperfectos</option>
+                <option value="Excelente">Excelente (sin detalles estéticos ni funcionales)</option>
+                <option value="Muy bueno">Muy bueno (uso leve normal)</option>
+                <option value="Bueno">Bueno (signos normales de uso)</option>
+                <option value="Regular">Regular (desgaste visible)</option>
+                <option value="Con desperfectos">Con desperfectos (detallar abajo)</option>
               </select>
             </div>
-            <div class="fgroup"><label for="e-valor">Valor Estimado (ARS $) <span class="req">*</span></label><div class="input-money"><span>$</span><input type="number" id="e-valor" placeholder="0" min="0"></div></div>
+            <div class="fgroup"><label for="e-valor">Valor Estimado de Tasación (ARS $) <span class="req">*</span></label><div class="input-money"><span>$</span><input type="number" id="e-valor" placeholder="0" min="1" oninput="recalcularEmpeño()"></div></div>
+            <div class="fgroup span2"><label for="e-fallas">Fallas Preexistentes / Estado Funcional Real</label><textarea id="e-fallas" rows="2" placeholder="Ej: Joystick izquierdo con leve drift, batería al 82%, pantalla con micro-raya (te cubre ante reclamos al retirar)"></textarea></div>
+            <div class="fgroup span2">
+              <label>Checklist de Resguardo al Ingreso</label>
+              <div class="check-card">
+                <label class="check-item"><input type="checkbox" id="e-chk-dni" checked><span>Se verificó <strong>DNI físico original</strong> del cliente (recomendado sacar foto para tu archivo).</span></label>
+                <label class="check-item"><input type="checkbox" id="e-chk-fotos" checked><span>Se tomaron <strong>fotos / video del bien funcionando</strong> al momento de la entrega.</span></label>
+                <label class="check-item"><input type="checkbox" id="e-chk-bloqueos"><span>Se verificó que el equipo <strong>no posee bloqueos de cuenta</strong> (iCloud / Google / PIN / denuncia IMEI).</span></label>
+              </div>
+            </div>
           </div>
           <div class="step-nav">
             <button class="btn-outline" onclick="prevStep('empeño',2)">← Anterior</button>
@@ -283,25 +316,44 @@
         <!-- E-Step 3: Préstamo -->
         <div class="fstep" id="estep-3">
           <div class="step-hdr">
-            <h3>💰 Condiciones del Préstamo</h3>
-            <p>Establecé los términos financieros del préstamo</p>
+            <h3>💰 Condiciones del Préstamo (Mutuo)</h3>
+            <p>Definí capital, medio de entrega, plazo y tasas conforme Arts. 767–771 y 1525 CCyCN</p>
           </div>
           <div class="fgrid">
-            <div class="fgroup"><label for="e-monto">Monto del Préstamo (ARS $) <span class="req">*</span></label><div class="input-money"><span>$</span><input type="number" id="e-monto" placeholder="0" min="0" oninput="recalcularEmpeño()"></div></div>
-            <div class="fgroup"><label for="e-tasa">Tasa de Interés (%) <span class="req">*</span></label><div class="input-pct"><input type="number" id="e-tasa" placeholder="Ej: 20" min="0" step="0.5" oninput="recalcularEmpeño()"><span>%</span></div></div>
-            <div class="fgroup"><label for="e-periodo">Período de Interés</label>
-              <select id="e-periodo" onchange="recalcularEmpeño()">
-                <option value="mensual">Mensual</option>
-                <option value="quincenal">Quincenal</option>
-                <option value="semanal">Semanal</option>
-                <option value="diario">Diario</option>
-                <option value="por el plazo acordado">Por el plazo acordado</option>
+            <div class="fgroup"><label for="e-monto">Monto Prestado / Capital (ARS $) <span class="req">*</span></label><div class="input-money"><span>$</span><input type="number" id="e-monto" placeholder="0" min="1" oninput="recalcularEmpeño()"></div></div>
+            <div class="fgroup"><label for="e-medio-entrega">Medio de Entrega del Dinero <span class="req">*</span></label>
+              <select id="e-medio-entrega" onchange="toggleMedioEntrega()">
+                <option value="efectivo">Efectivo (recibo en contrato)</option>
+                <option value="transferencia">Transferencia bancaria</option>
               </select>
             </div>
-            <div class="fgroup"><label for="e-plazo">Plazo (días) <span class="req">*</span></label><input type="number" id="e-plazo" placeholder="Ej: 30" min="1" oninput="recalcularEmpeño()"></div>
+            <div class="fgroup span2" id="e-comprobante-group" style="display:none;">
+              <label for="e-comprobante">CBU / Alias destino y N° de Comprobante de Transferencia <span class="req">*</span></label>
+              <input type="text" id="e-comprobante" placeholder="Ej: Alias juan.perez.mp — Comprobante N° 84729104">
+            </div>
+            <div class="fgroup"><label for="e-tasa">Interés Compensatorio (%) <span class="req">*</span></label><div class="input-pct"><input type="number" id="e-tasa" placeholder="Ej: 10" min="0" step="0.5" oninput="recalcularEmpeño()"><span>%</span></div></div>
+            <div class="fgroup"><label for="e-periodo">Período del Interés</label>
+              <select id="e-periodo" onchange="recalcularEmpeño()">
+                <option value="mensual">Mensual (base 30 días)</option>
+                <option value="quincenal">Quincenal (base 15 días)</option>
+                <option value="semanal">Semanal (base 7 días)</option>
+                <option value="diario">Diario</option>
+                <option value="por el plazo acordado">Por el plazo total acordado</option>
+              </select>
+            </div>
+            <div class="fgroup"><label for="e-punitorio">Interés Punitorio por Mora (% mensual)</label><div class="input-pct"><input type="number" id="e-punitorio" placeholder="Ej: 5 (opcional)" min="0" step="0.5" oninput="recalcularEmpeño()"><span>%</span></div></div>
+            <div class="fgroup"><label for="e-plazo">Plazo (días corridos) <span class="req">*</span></label><input type="number" id="e-plazo" placeholder="Ej: 30" min="1" value="30" oninput="recalcularEmpeño()"></div>
+            <div class="fgroup span2"><label for="e-medio-pago">Medio de Devolución Acordado</label>
+              <select id="e-medio-pago">
+                <option value="Efectivo en el domicilio del prestamista o transferencia bancaria">Efectivo en domicilio del prestamista o transferencia bancaria</option>
+                <option value="Efectivo en el domicilio del prestamista">Efectivo en el domicilio del prestamista</option>
+                <option value="Transferencia bancaria a cuenta designada por el prestamista">Transferencia bancaria</option>
+              </select>
+            </div>
             <div class="fgroup"><label>Fecha de Vencimiento</label><div class="info-display" id="e-venc-display">—</div></div>
-            <div class="fgroup"><label>Total a Devolver</label><div class="total-display" id="e-total-display">$ —</div></div>
-            <div class="fgroup span2"><label for="e-obs">Observaciones / Condiciones adicionales</label><textarea id="e-obs" rows="3" placeholder="Notas especiales, condiciones adicionales..."></textarea></div>
+            <div class="fgroup"><label>Total a Devolver al Vencimiento</label><div class="total-display" id="e-total-display">$ —</div></div>
+            <div class="fgroup span2" id="e-legal-alerts" style="display:none;"></div>
+            <div class="fgroup span2"><label for="e-obs">Observaciones / Condiciones adicionales</label><textarea id="e-obs" rows="3" placeholder="Notas especiales o acuerdos adicionales entre las partes..."></textarea></div>
           </div>
           <div class="step-nav">
             <button class="btn-outline" onclick="prevStep('empeño',3)">← Anterior</button>
@@ -309,52 +361,65 @@
           </div>
         </div>
 
-        <!-- E-Step 4: Firma -->
+        <!-- E-Step 4: Firma y Emisión -->
         <div class="fstep" id="estep-4">
           <div class="step-hdr">
-            <h3>✍️ Firma Digital</h3>
-            <p>Firmá en el recuadro (el cliente firmará a mano en el documento impreso)</p>
+            <h3>✍️ Firma y Emisión Legal</h3>
+            <p>Para plena validez legal en Argentina (Art. 288 CCyCN), imprimí ambos ejemplares y firmá de puño y letra junto con el cliente</p>
           </div>
 
-          <div class="sig-wrap">
-            <div class="sig-owner-label">Firma del Prestamista — Tobias Ezequiel Obregón</div>
+          <div class="check-card" style="margin-bottom:20px;">
+            <label class="check-item">
+              <input type="checkbox" id="e-firma-papel" checked onchange="toggleEmpeñoSigPad()">
+              <span><strong>Dejar ambos recuadros de firma en blanco para firmar a mano en papel</strong> (Recomendado — máxima validez legal frente a una imagen pegada).</span>
+            </label>
+          </div>
+
+          <div class="sig-wrap" id="e-sig-wrap" style="display:none;">
+            <div class="sig-owner-label">Rúbrica Digital Opcional — Tobias Ezequiel Obregón</div>
             <canvas id="sig-empeño" class="sig-canvas"></canvas>
             <button class="btn-clear-sig" onclick="clearSignature('empeño')">🗑 Limpiar firma</button>
           </div>
 
           <div class="preview-card" id="empeño-preview-card">
-            <div class="preview-title">📋 Resumen del Contrato</div>
+            <div class="preview-title">📋 Resumen Legal del Contrato</div>
             <div class="preview-grid" id="empeño-preview-content"></div>
           </div>
 
             <div class="step-nav gen-nav">
               <button class="btn-outline" onclick="prevStep('empeño',4)">← Anterior</button>
               <div style="display:flex; justify-content:center; width:100%; margin-top:10px;">
-                <button class="btn-primary" onclick="confirmContract('empeño')" style="width:100%; max-width:420px; font-size:16px; font-weight:600; padding:16px; border:none; border-radius:12px; cursor:pointer;">💾 Guardar y Confirmar Contrato</button>
+                <button class="btn-primary" onclick="confirmContract('empeño')" style="width:100%; max-width:440px; font-size:16px; font-weight:600; padding:16px; border:none; border-radius:12px; cursor:pointer;">💾 Guardar y Confirmar Contrato</button>
               </div>
-              <div class="gen-group" style="margin-top:15px;">
+              <div style="display:flex; justify-content:center; width:100%; margin-top:12px;">
+                <button class="btn-gen btn-gen-print" onclick="generateEmpeñoDoblePDF()" style="width:100%; max-width:440px; justify-content:center;">
+                  <span class="gen-ico">🖨️</span>
+                  <div><div class="gen-lbl">PDF Completo para Imprimir (2 Ejemplares)</div><div class="gen-sub">ORIGINAL (Cliente) + COPIA (Negocio) + Talón de Devolución</div></div>
+                </button>
+              </div>
+              <div class="gen-group" style="margin-top:12px;">
                 <button class="btn-gen btn-gen-client" onclick="generatePDF('empeño','cliente')">
                   <span class="gen-ico">📄</span>
                   <div><div class="gen-lbl">PDF para el Cliente</div><div class="gen-sub">Descargar ORIGINAL</div></div>
                 </button>
                 <button class="btn-gen btn-gen-copy" onclick="generatePDF('empeño','copia')">
                   <span class="gen-ico">📋</span>
-                  <div><div class="gen-lbl">Mi Copia</div><div class="gen-sub">Descargar NEGOCIO</div></div>
+                  <div><div class="gen-lbl">Mi Copia</div><div class="gen-sub">Descargar COPIA (Negocio)</div></div>
                 </button>
               </div>
-              <div style="display:flex; justify-content:center; margin-top:15px; width:100%;">
-                <button class="btn-success" onclick="shareWhatsApp('empeño')" style="width:100%; max-width:420px; font-size:16px; font-weight:600; padding:16px; border:none; border-radius:12px; cursor:pointer; color:white; background:#25D366;">💬 Enviar Resumen por WhatsApp</button>
+              <div style="display:flex; justify-content:center; margin-top:12px; width:100%;">
+                <button class="btn-success" onclick="shareWhatsApp('empeño')" style="width:100%; max-width:440px; font-size:16px; font-weight:600; padding:16px; border:none; border-radius:12px; cursor:pointer; color:white; background:#25D366;">💬 Enviar Resumen por WhatsApp</button>
               </div>
             </div>
 
           <div class="success-bar" id="empeño-success" style="display:none">
             <span>✅</span>
-            <div><strong>¡PDF generado!</strong><br>Podés generar ambas copias con el mismo número de contrato.</div>
+            <div><strong>¡Contrato emitido!</strong><br>Imprimí los dos ejemplares, firmalos de puño y letra con el cliente y guardá el talón de devolución al pie para cuando retire el bien.</div>
             <button class="btn-new-contract" onclick="startNewContract('empeño')">+ Nuevo Contrato</button>
           </div>
 
           <div style="display:flex; justify-content:center; margin-top:20px; width:100%;">
-            <button type="button" class="btn-outline" onclick="navigate('home')" style="width:100%; max-width:420px; font-size:15px; font-weight:600; padding:14px; border-radius:12px;">🏠 Volver al Inicio</button>
+            <button type="button" class="btn-outline" onclick="navigate('home')" style="width:100%; max-width:440px; font-size:15px; font-weight:600; padding:14px; border-radius:12px;">🏠 Volver al Inicio</button>
           </div>
         </div>
 
@@ -542,6 +607,19 @@
           <label class="upload-logo-btn" for="logo-file-input">📁 Subir Logo (PNG, JPG)</label>
           <input type="file" id="logo-file-input" accept="image/*" style="display:none" onchange="handleLogoUpload(event)">
           <button class="btn-danger-sm" id="btn-remove-logo" onclick="removeLogo()" style="display:none">Quitar logo</button>
+        </div>
+        <div class="settings-sec">
+          <h4>Datos Legales del Prestamista / Negocio</h4>
+          <p style="color:var(--c-muted);font-size:12px;">Se imprimen en el encabezado y domicilio constituido de todos tus contratos (Corrientes Capital).</p>
+          <div class="fgrid" style="margin-bottom:4px; gap:10px;">
+            <div class="fgroup"><label for="cfg-razon">Nombre Comercial</label><input type="text" id="cfg-razon" placeholder="Genesis Informatica"></div>
+            <div class="fgroup"><label for="cfg-titular">Titular</label><input type="text" id="cfg-titular" placeholder="Tobias Ezequiel Obregón"></div>
+            <div class="fgroup"><label for="cfg-cuit">CUIT</label><input type="text" id="cfg-cuit" placeholder="20-43534626-0"></div>
+            <div class="fgroup"><label for="cfg-tel">Teléfono / WhatsApp</label><input type="tel" id="cfg-tel" placeholder="Ej: 3794-123456"></div>
+            <div class="fgroup span2"><label for="cfg-domicilio">Domicilio Real / Comercial (Calle y Altura) <span class="req">*</span></label><input type="text" id="cfg-domicilio" placeholder="Ej: Junín 1234, Corrientes Capital"></div>
+            <div class="fgroup span2"><label for="cfg-email">Correo Electrónico</label><input type="email" id="cfg-email" placeholder="Ej: contacto@genesisinformatica.com"></div>
+          </div>
+          <button type="button" class="btn-primary" style="width:fit-content; padding:9px 18px; font-size:13px;" onclick="saveLenderSettings()">💾 Guardar Datos del Prestamista</button>
         </div>
         <div class="settings-sec">
           <h4>Estadísticas</h4>
